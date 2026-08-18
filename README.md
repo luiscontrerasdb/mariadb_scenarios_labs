@@ -10,8 +10,6 @@ You only need **one script**: `./mariadb-lab.sh`.
 **Email:** [lcontreras@mariadb.com](mailto:lcontreras@mariadb.com)  
 **Organization:** MariaDB plc — [www.mariadb.com](https://www.mariadb.com)
 
-**This folder is complete.** Share `ansible_mariadb/` only. Colleagues do **not** need the original `ansible/` tree, `run_site*.sh` wrappers, or extra docs.
-
 | You get | Purpose |
 |---------|---------|
 | [`README.md`](README.md) | How to configure and run the lab |
