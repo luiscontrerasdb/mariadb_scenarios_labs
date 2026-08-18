@@ -10,6 +10,8 @@ You only need **one script**: `./mariadb-lab.sh`.
 **Email:** [lcontreras@mariadb.com](mailto:lcontreras@mariadb.com)  
 **Organization:** MariaDB plc — [www.mariadb.com](https://www.mariadb.com)
 
+Comments and improvements are welcome. I hope this lab is useful.
+
 | You get | Purpose |
 |---------|---------|
 | [`README.md`](README.md) | How to configure and run the lab |
@@ -38,7 +40,9 @@ This is an **early shareable version** of the lab (v0.1.0). It is meant for coll
 - Failures are expected in this version. **Fixes and improvements will come in later releases.**
 - This is a **lab**, not a production installer. Use it on a dedicated Proxmox lab, not on customer production hosts.
 
-If a scenario fails, tear the VMs down with `REMOVE --destroy` and try another option, or report the log under `logs/`.
+If a scenario fails, tear the VMs down with `REMOVE --destroy` and try another option, or send the log under `logs/` together with what you tried.
+
+Comments, fixes, and ideas for improvement are welcome — please write to [lcontreras@mariadb.com](mailto:lcontreras@mariadb.com).
 
 ---
 
