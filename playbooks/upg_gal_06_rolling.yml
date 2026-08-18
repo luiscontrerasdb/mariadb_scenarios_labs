@@ -1,0 +1,207 @@
+---
+# Rolling Galera upgrade (adjacent MES series):
+#   Upgrade non-bootstrap nodes first (serial), wait Synced, then bootstrap node.
+# Docs: mixed-version Galera only validated between adjacent releases.
+#
+# Target: upgrade_galera_to_version
+
+- name: Assert Galera FROM != TO
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Require distinct Galera/MES versions
+      ansible.builtin.assert:
+        that:
+          - upgrade_galera_from_version | length > 0
+          - upgrade_galera_to_version | length > 0
+          - upgrade_galera_from_version != upgrade_galera_to_version
+        fail_msg: >-
+          Set distinct UPGRADE_GALERA_FROM / UPGRADE_GALERA_TO
+          (got from={{ upgrade_galera_from_version }} to={{ upgrade_galera_to_version }})
+    - name: Remind adjacent-series rule
+      ansible.builtin.debug:
+        msg: >-
+          Rolling Galera upgrades require adjacent MES series
+          (e.g. 10.6→11.4 or 11.4→11.8). Do not mix non-adjacent majors live.
+
+- name: Rolling upgrade - non-bootstrap Galera nodes first
+  hosts: galera
+  gather_facts: true
+  become: false
+  serial: 1
+  vars_files:
+    - ../group_vars/all.yml
+    - ../vars/packages.yml
+  vars:
+    upgrade_target_mariadb_version: "{{ upgrade_galera_to_version }}"
+    upgrade_include_galera: true
+  tasks:
+    - name: Skip bootstrap node in this play
+      ansible.builtin.meta: end_host
+      when: galera_bootstrap | default(false) | bool
+
+    - name: Detect OS
+      ansible.builtin.import_tasks: ../tasks/detect_os.yml
+
+    - name: Record wsrep state before stop
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "SHOW STATUS LIKE 'wsrep_local_state_comment'; SHOW STATUS LIKE 'wsrep_cluster_size';"
+      args:
+        executable: /bin/bash
+      register: before
+      changed_when: false
+
+    - name: Stop MariaDB on this Galera node
+      ansible.builtin.service:
+        name: mariadb
+        state: stopped
+
+    - name: Reapply MES repo to Galera TO series
+      ansible.builtin.import_tasks: ../tasks/reapply_mes_repo.yml
+
+    - name: Upgrade MES + galera-enterprise-4 packages
+      ansible.builtin.import_tasks: ../tasks/upgrade_mes_packages.yml
+
+    - name: Wait until node is Synced and cluster size is 3
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        for i in $(seq 1 90); do
+          STATE=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_local_state_comment';" | awk '{print $2}')
+          SIZE=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_cluster_size';" | awk '{print $2}')
+          echo "try=$i state=$STATE size=$SIZE"
+          if [ "$STATE" = "Synced" ] && [ "$SIZE" = "3" ]; then
+            exit 0
+          fi
+          sleep 3
+        done
+        "$CLI" -e "SHOW STATUS LIKE 'wsrep%';" || true
+        exit 1
+      args:
+        executable: /bin/bash
+      register: synced
+      changed_when: false
+
+    - name: Non-bootstrap node upgraded
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} upgraded and Synced (size=3)"
+
+- name: Rolling upgrade - bootstrap Galera node last
+  hosts: galera
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+    - ../vars/packages.yml
+  vars:
+    upgrade_target_mariadb_version: "{{ upgrade_galera_to_version }}"
+    upgrade_include_galera: true
+  tasks:
+    - name: Only bootstrap node
+      ansible.builtin.meta: end_host
+      when: not (galera_bootstrap | default(false) | bool)
+
+    - name: Detect OS
+      ansible.builtin.import_tasks: ../tasks/detect_os.yml
+
+    - name: Stop MariaDB on bootstrap node
+      ansible.builtin.service:
+        name: mariadb
+        state: stopped
+
+    - name: Reapply MES repo to Galera TO series
+      ansible.builtin.import_tasks: ../tasks/reapply_mes_repo.yml
+
+    - name: Upgrade MES + galera-enterprise-4 packages
+      ansible.builtin.import_tasks: ../tasks/upgrade_mes_packages.yml
+
+    - name: Wait until bootstrap node is Synced and cluster size is 3
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        for i in $(seq 1 90); do
+          STATE=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_local_state_comment';" | awk '{print $2}')
+          SIZE=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_cluster_size';" | awk '{print $2}')
+          echo "try=$i state=$STATE size=$SIZE"
+          if [ "$STATE" = "Synced" ] && [ "$SIZE" = "3" ]; then
+            exit 0
+          fi
+          sleep 3
+        done
+        exit 1
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+- name: Cluster-wide post-upgrade check
+  hosts: galera
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: VERSION + wsrep
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        echo "VERSION=$("$CLI" -Nse 'SELECT VERSION();')"
+        "$CLI" -e "SHOW STATUS LIKE 'wsrep_cluster_size'; SHOW STATUS LIKE 'wsrep_local_state_comment';"
+      args:
+        executable: /bin/bash
+      register: gpost
+      changed_when: false
+
+    - name: Show
+      ansible.builtin.debug:
+        msg: "{{ gpost.stdout_lines }}"
+
+- name: CRUD after Galera upgrade
+  hosts: node1
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Write demo row
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" <<SQL
+        CREATE DATABASE IF NOT EXISTS {{ upgrade_demo_database }};
+        USE {{ upgrade_demo_database }};
+        CREATE TABLE IF NOT EXISTS t_galera_upg (
+          id INT PRIMARY KEY AUTO_INCREMENT,
+          msg VARCHAR(64),
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB;
+        INSERT INTO t_galera_upg(msg) VALUES('after-galera-upgrade');
+        SELECT * FROM t_galera_upg ORDER BY id DESC LIMIT 3;
+        SQL
+      args:
+        executable: /bin/bash
+
+- name: Row on all Galera nodes
+  hosts: galera
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Wait for demo row
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        for i in $(seq 1 30); do
+          c=$("$CLI" -Nse "SELECT COUNT(*) FROM {{ upgrade_demo_database }}.t_galera_upg" 2>/dev/null || echo 0)
+          [ "$c" -ge 1 ] && exit 0
+          sleep 1
+        done
+        exit 1
+      args:
+        executable: /bin/bash

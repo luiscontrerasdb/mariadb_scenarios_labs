@@ -1,0 +1,58 @@
+---
+# Stop MariaDB on current primary (node2); wait for MaxScale to promote replica
+
+- name: Crash primary MariaDB (node2)
+  hosts: mariadb_primary
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Stop MariaDB to simulate primary outage
+      ansible.builtin.service:
+        name: mariadb
+        state: stopped
+
+    - name: Confirm port 3306 is down
+      ansible.builtin.wait_for:
+        port: 3306
+        host: 127.0.0.1
+        state: stopped
+        timeout: 30
+
+- name: Wait for MaxScale auto-failover
+  hosts: maxscale
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Wait until former replica is Write/Primary (or Master)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        OLD_PRI='{{ hostvars["node2"].ansible_host }}'
+        NEW_CAND='{{ hostvars["node3"].ansible_host }}'
+        for i in $(seq 1 60); do
+          OUT=$(maxctrl list servers 2>/dev/null || true)
+          echo "try=$i"
+          echo "$OUT"
+          # Expect node3 address to show Write/Master and node2 Down/not Master
+          echo "$OUT" | grep -F "$NEW_CAND" | grep -Eqi 'Write|Master' || { sleep 2; continue; }
+          echo "$OUT" | grep -F "$OLD_PRI" | grep -Eqi 'Down|Maintenance|Slave|Read|Unknown' \
+            || echo "$OUT" | grep -F "$OLD_PRI" | grep -Evi 'Write|Master' >/dev/null \
+            || { sleep 2; continue; }
+          echo "FAILOVER_OK"
+          exit 0
+        done
+        echo "FAILOVER_TIMEOUT"
+        maxctrl list servers || true
+        maxctrl list monitors || true
+        exit 1
+      args:
+        executable: /bin/bash
+      register: fo
+      changed_when: "'FAILOVER_OK' in fo.stdout"
+
+    - name: Failover status
+      ansible.builtin.debug:
+        msg: "{{ fo.stdout_lines }}"

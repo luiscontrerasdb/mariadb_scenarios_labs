@@ -1,0 +1,13 @@
+---
+- name: Install MaxScale for schemarouter
+  hosts: shard_maxscale
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+    - ../vars/packages.yml
+  tasks:
+    - name: Detect OS
+      ansible.builtin.import_tasks: ../tasks/detect_os.yml
+    - name: Install MaxScale
+      ansible.builtin.import_tasks: ../tasks/install_maxscale.yml

@@ -1,0 +1,35 @@
+---
+- name: Semi-sync evidence
+  hosts: ss_primary
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "SHOW STATUS LIKE 'Rpl_semi_sync_master%';"
+        "$CLI" -e "CREATE DATABASE IF NOT EXISTS {{ semisync_demo_database }};
+          USE {{ semisync_demo_database }};
+          CREATE TABLE IF NOT EXISTS t(id INT PRIMARY KEY AUTO_INCREMENT, msg VARCHAR(64));
+          INSERT INTO t(msg) VALUES('semisync ok');
+          SELECT * FROM t ORDER BY id DESC LIMIT 3;"
+      args: {executable: /bin/bash}
+      register: ev
+    - debug: {msg: "{{ ev.stdout_lines }}"}
+- name: Replicas see data
+  hosts: ss_replica
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        for i in $(seq 1 20); do
+          c=$("$CLI" -Nse "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema='{{ semisync_demo_database }}' AND table_name='t';" || echo 0)
+          [ "$c" = "1" ] && { "$CLI" -e "SELECT * FROM {{ semisync_demo_database }}.t;"; exit 0; }
+          sleep 1
+        done
+        exit 1
+      args: {executable: /bin/bash}

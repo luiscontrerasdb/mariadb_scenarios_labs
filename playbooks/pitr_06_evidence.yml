@@ -1,0 +1,20 @@
+---
+- name: Assert rows 1-5 present after PITR
+  hosts: pitr_primary
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        c=$("$CLI" -Nse "SELECT COUNT(*) FROM {{ pitr_demo_database }}.t;")
+        echo "count=$c"
+        [ "$c" -ge 5 ]
+        "$CLI" -Nse "SELECT msg FROM {{ pitr_demo_database }}.t ORDER BY id;" | grep -q 'row-5'
+        # DROP must not leave table missing; rows after accident path recovered
+        echo OK
+      args: {executable: /bin/bash}
+      register: ev
+      changed_when: false
+    - debug: {msg: "{{ ev.stdout_lines }}"}

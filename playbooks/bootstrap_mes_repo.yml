@@ -1,0 +1,74 @@
+---
+# Configure MariaDB Enterprise package repositories on all lab guests.
+# Does NOT install MariaDB Server / Galera / MaxScale packages - only the repo.
+#
+#   ansible-playbook playbooks/bootstrap_mes_repo.yml
+#
+# Used by site-create-vms.yml after clone + static IP.
+
+- name: MariaDB Enterprise repository on lab nodes
+  hosts: lab_nodes
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+    - ../vars/packages.yml
+
+  tasks:
+    - name: Require token
+      ansible.builtin.assert:
+        that: mariadb_enterprise_token | length > 0
+        fail_msg: "mariadb_enterprise_token is empty (set in group_vars/all.yml or MARIADB_ENTERPRISE_TOKEN)"
+
+    - name: Detect OS
+      ansible.builtin.import_tasks: ../tasks/detect_os.yml
+
+    - name: Store customer download token on each VM
+      ansible.builtin.copy:
+        dest: /root/.mariadb_enterprise_token
+        content: "{{ mariadb_enterprise_token }}\n"
+        mode: "0600"
+        owner: root
+        group: root
+
+    - name: Install prereqs (apt)
+      ansible.builtin.apt:
+        name: "{{ galera_prereq_packages }}"
+        state: present
+        update_cache: true
+      when: galera_is_debian_family | bool
+
+    - name: Install prereqs (dnf)
+      ansible.builtin.dnf:
+        name: "{{ galera_prereq_packages }}"
+        state: present
+      when: galera_is_rhel_family | bool
+
+    - name: Download mariadb_es_repo_setup
+      ansible.builtin.get_url:
+        url: "{{ mariadb_es_repo_setup_url }}"
+        dest: /root/mariadb_es_repo_setup
+        mode: "0755"
+
+    - name: Apply MariaDB Enterprise repositories (skip MaxScale)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        TOKEN=$(cat /root/.mariadb_enterprise_token)
+        CMD=(/root/mariadb_es_repo_setup --token="${TOKEN}" --apply --skip-maxscale)
+        {% if mariadb_server_version | length > 0 %}
+        CMD+=(--mariadb-server-version={{ mariadb_server_version }})
+        {% endif %}
+        "${CMD[@]}"
+      args:
+        executable: /bin/bash
+      register: es_repo
+      changed_when: >-
+        'already' not in (es_repo.stdout | default('') | lower)
+
+    - name: Repo ready
+      ansible.builtin.debug:
+        msg: >-
+          MES repo applied on {{ inventory_hostname }}
+          (series={{ mariadb_server_version | default('default') }},
+          OS={{ galera_os_family }} {{ galera_os_version }}).
+          Server packages are NOT installed yet - use a topology site-*.yml next.

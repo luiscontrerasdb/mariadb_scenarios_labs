@@ -1,0 +1,22 @@
+---
+# Install MariaDB Enterprise (server-only) on sw_nodes
+- name: Install MariaDB on sw_nodes
+  hosts: sw_nodes
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+    - ../vars/packages.yml
+  vars:
+    install_mariadb_backup: false
+  tasks:
+    - name: Require token
+      ansible.builtin.assert:
+        that: mariadb_enterprise_token | length > 0
+    - name: Detect OS
+      ansible.builtin.import_tasks: ../tasks/detect_os.yml
+    - name: Install MariaDB Server
+      ansible.builtin.import_tasks: ../tasks/install_mariadb_server.yml
+    - name: Done
+      ansible.builtin.debug:
+        msg: "MariaDB ready on {{ inventory_hostname }} (server-id={{ mariadb_server_id }})"

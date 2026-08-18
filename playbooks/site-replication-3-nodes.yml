@@ -1,0 +1,33 @@
+---
+# =============================================================================
+# site-replication-3-nodes.yml - async primary + 2 replicas (no MaxScale)
+# =============================================================================
+# Topology (same VMs as other sites - do NOT mix topologies without reset):
+#   node1 / 192.168.8.151  → MariaDB PRIMARY (master)   server-id=1
+#   node2 / 192.168.8.152  → MariaDB REPLICA (slave)    server-id=2
+#   node3 / 192.168.8.153  → MariaDB REPLICA (slave)    server-id=3
+#
+# Proxmox : 192.168.8.200  root / laboratorio
+# Guests  : root / laboratorio (+ lab SSH key after 02_set_static_ip)
+#
+# Logging:
+#   ./run_site_replication_3_nodes.sh
+# =============================================================================
+
+- name: "1/6 Clone, start, force IP via guest-agent, wait SSH"
+  ansible.builtin.import_playbook: 01_clone_vms.yml
+
+- name: "2/6 Persist static IP (ifupdown / netplan / NetworkManager)"
+  ansible.builtin.import_playbook: 02_set_static_ip.yml
+
+- name: "3/6 MES repo + MariaDB on all 3 nodes (no Galera / no MaxScale)"
+  ansible.builtin.import_playbook: r3_03_install_mariadb.yml
+
+- name: "4/6 GTID async replication (node1 → node2 + node3)"
+  ansible.builtin.import_playbook: r3_04_configure_replication.yml
+
+- name: "5/6 Evidence: both replicas + CRUD from primary"
+  ansible.builtin.import_playbook: r3_05_evidence_crud.yml
+
+- name: "6/6 How to validate (commands cheat sheet)"
+  ansible.builtin.import_playbook: r3_06_howto_validate.yml

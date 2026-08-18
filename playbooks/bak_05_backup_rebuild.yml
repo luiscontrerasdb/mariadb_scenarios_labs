@@ -1,0 +1,86 @@
+---
+- name: Take mariadb-backup on primary
+  hosts: bak_primary
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - file: {path: "{{ backup_lab_dir }}", state: directory, mode: "0755"}
+    - shell: |
+        set -euo pipefail
+        rm -rf {{ backup_lab_dir }}/base
+        mkdir -p {{ backup_lab_dir }}/base
+        mariadb-backup --backup --target-dir={{ backup_lab_dir }}/base --user=root
+        mariadb-backup --prepare --target-dir={{ backup_lab_dir }}/base
+        tar -C {{ backup_lab_dir }} -czf {{ backup_lab_dir }}/base.tgz base
+        ls -la {{ backup_lab_dir }}/base.tgz
+      args: {executable: /bin/bash}
+
+- name: Fetch backup to control node then to replica
+  hosts: bak_primary
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - fetch:
+        src: "{{ backup_lab_dir }}/base.tgz"
+        dest: "/tmp/lab_mariadb_backup/"
+        flat: true
+
+- name: Rebuild replica from backup
+  hosts: bak_replica
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - file: {path: "{{ backup_lab_dir }}", state: directory, mode: "0755"}
+    - copy:
+        src: "/tmp/lab_mariadb_backup/base.tgz"
+        dest: "{{ backup_lab_dir }}/base.tgz"
+    - shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        systemctl stop mariadb
+        rm -rf {{ backup_lab_dir }}/restore
+        mkdir -p {{ backup_lab_dir }}/restore
+        tar -C {{ backup_lab_dir }}/restore -xzf {{ backup_lab_dir }}/base.tgz
+        # wipe datadir
+        rm -rf /var/lib/mysql/*
+        mariadb-backup --copy-back --target-dir={{ backup_lab_dir }}/restore/base
+        chown -R mysql:mysql /var/lib/mysql
+        systemctl start mariadb
+        sleep 3
+        # GTID from backup info
+        if [ -f {{ backup_lab_dir }}/restore/base/xtrabackup_binlog_info ]; then
+          # format may vary; prefer mariadb_backup_info / xtrabackup_info
+          true
+        fi
+        GTID=$(awk -F'gtid_slave_pos=' '/gtid_slave_pos/ {print $2}' {{ backup_lab_dir }}/restore/base/xtrabackup_info 2>/dev/null | tr -d '[:space:]' || true)
+        if [ -z "$GTID" ]; then
+          GTID=$("$CLI" -Nse "SELECT @@GLOBAL.gtid_binlog_pos;" || true)
+        fi
+        "$CLI" -e "SET GLOBAL gtid_slave_pos='${GTID}';" || "$CLI" -e "SET GLOBAL gtid_slave_pos='';"
+        "$CLI" <<SQL
+        STOP SLAVE; RESET SLAVE ALL;
+        CHANGE MASTER TO MASTER_HOST='{{ hostvars['node1'].ansible_host }}', MASTER_PORT=3306,
+          MASTER_USER='{{ repl_user }}', MASTER_PASSWORD='{{ repl_password }}',
+          MASTER_USE_GTID=slave_pos;
+        START SLAVE;
+        SQL
+      args: {executable: /bin/bash}
+      no_log: true
+    - shell: |
+        set -euo pipefail
+
+        CLI=$(command -v mariadb || command -v mysql)
+        field() { awk -F': *' '{sub(/^ +/, "", $1)} $1 == v {print $2; exit}' v="$1"; }
+        for i in $(seq 1 30); do
+          ST=$("$CLI" -e 'SHOW SLAVE STATUS\G' 2>/dev/null || true)
+          IO=$(printf '%s\n' "$ST" | field Slave_IO_Running)
+          SQ=$(printf '%s\n' "$ST" | field Slave_SQL_Running)
+          if [ "$IO" = "Yes" ] && [ "$SQ" = "Yes" ]; then echo OK; exit 0; fi
+          sleep 2
+        done
+        printf '%s\n' "$ST"; exit 1
+
+      args: {executable: /bin/bash}

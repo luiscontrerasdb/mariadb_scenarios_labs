@@ -1,0 +1,18 @@
+---
+- name: How to validate MaxScale upgrade lab
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Cheat sheet
+      ansible.builtin.debug:
+        msg:
+          - "LAB READY - MaxScale package upgrade via Ansible"
+          - "FROM {{ upgrade_maxscale_from_version }} → TO {{ upgrade_maxscale_to_version }}"
+          - "ssh root@192.168.8.151 - maxscale --version; maxctrl list servers"
+          - "RW :4006 / RO :4008 still work after upgrade"
+          - "Re-run upgrade only: ansible-playbook playbooks/upg_mx_08_upgrade.yml"
+          - "Env: UPGRADE_MAXSCALE_FROM / UPGRADE_MAXSCALE_TO"

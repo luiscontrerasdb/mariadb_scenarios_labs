@@ -1,0 +1,59 @@
+---
+- name: Configure MaxScale schemarouter
+  hosts: shard_maxscale
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+
+  tasks:
+    - name: Deploy maxscale-schemarouter.cnf
+      ansible.builtin.template:
+        src: ../templates/maxscale-schemarouter.cnf.j2
+        dest: "{{ maxscale_config_path }}"
+        mode: "0640"
+        owner: maxscale
+        group: maxscale
+      register: mx_cnf
+
+    - name: Ensure MaxScale started/restarted
+      ansible.builtin.service:
+        name: maxscale
+        state: "{{ 'restarted' if mx_cnf.changed else 'started' }}"
+        enabled: true
+
+    - name: Wait for schemarouter listener
+      ansible.builtin.wait_for:
+        port: "{{ maxscale_shard_port }}"
+        host: 127.0.0.1
+        delay: 2
+        timeout: 90
+
+    - name: Wait until monitor sees Running backends
+      ansible.builtin.shell: |
+        set -euo pipefail
+        for i in $(seq 1 45); do
+          OUT=$(maxctrl list servers 2>/dev/null || true)
+          # Expect three servers listed
+          CNT=$(printf '%s\n' "$OUT" | grep -Eic 'shard[123]|Running|Master|Slave|Synced' || true)
+          echo "$OUT"
+          echo "$OUT" | grep -qi 'Running\|Master\|Slave\|Synced\|Up' && [ "$CNT" -ge 3 ] && exit 0
+          sleep 2
+        done
+        maxctrl list servers || true
+        exit 1
+      args:
+        executable: /bin/bash
+      register: mx
+      changed_when: false
+      failed_when: false
+
+    - name: Show servers (best effort)
+      ansible.builtin.command: maxctrl list servers
+      register: mx2
+      changed_when: false
+      failed_when: false
+
+    - name: Servers
+      ansible.builtin.debug:
+        msg: "{{ mx2.stdout_lines }}"

@@ -1,0 +1,32 @@
+---
+# =============================================================================
+# site-maxscale-filters.yml (AB) - MaxScale readwritesplit + filters
+# =============================================================================
+# Topology B: node1 MaxScale, node2 primary, node3 replica
+#
+# Filters: hintfilter (routing hints) + regexfilter (TYPE= to ENGINE= rewrite)
+#
+# Logging:
+#   ./run_site_maxscale_filters.sh
+# =============================================================================
+
+- name: "1/7 Clone, start, force IP via guest-agent, wait SSH"
+  ansible.builtin.import_playbook: 01_clone_vms.yml
+
+- name: "2/7 Persist static IP (ifupdown / netplan / NetworkManager)"
+  ansible.builtin.import_playbook: 02_set_static_ip.yml
+
+- name: "3/7 MES repo + MariaDB on primary/replica + MaxScale on node1"
+  ansible.builtin.import_playbook: ms_03_install_mariadb_repl.yml
+
+- name: "4/7 GTID async replication (node2 to node3) + MaxScale users"
+  ansible.builtin.import_playbook: ms_04_configure_replication.yml
+
+- name: "5/7 Configure MaxScale with hintfilter + regexfilter"
+  ansible.builtin.import_playbook: mxf_05_configure.yml
+
+- name: "6/7 Evidence: filter routing + SQL rewrite"
+  ansible.builtin.import_playbook: mxf_06_evidence.yml
+
+- name: "7/7 How to validate (commands cheat sheet)"
+  ansible.builtin.import_playbook: mxf_07_howto.yml

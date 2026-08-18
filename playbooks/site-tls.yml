@@ -1,0 +1,26 @@
+---
+# =============================================================================
+# site-tls.yml (Z) - MariaDB TLS with self-signed certificates
+# =============================================================================
+# Self-contained on node1: generate CA + server cert, REQUIRE SSL user.
+#
+#   ansible-playbook playbooks/site-tls.yml
+# =============================================================================
+
+- name: "1/6 Clone VMs"
+  ansible.builtin.import_playbook: 01_clone_vms.yml
+
+- name: "2/6 Static IPs"
+  ansible.builtin.import_playbook: 02_set_static_ip.yml
+
+- name: "3/6 Install MariaDB on node1"
+  ansible.builtin.import_playbook: tls_03_install.yml
+
+- name: "4/6 Generate certs and configure SSL"
+  ansible.builtin.import_playbook: tls_04_certs.yml
+
+- name: "5/6 Evidence"
+  ansible.builtin.import_playbook: tls_05_evidence.yml
+
+- name: "6/6 How to validate"
+  ansible.builtin.import_playbook: tls_06_howto.yml

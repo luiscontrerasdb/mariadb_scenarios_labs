@@ -1,0 +1,59 @@
+---
+- name: Write on Galera node1
+  hosts: node1
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "
+          CREATE DATABASE IF NOT EXISTS {{ gad_demo_database }};
+          CREATE TABLE IF NOT EXISTS {{ gad_demo_database }}.t(
+            id INT PRIMARY KEY AUTO_INCREMENT, msg VARCHAR(64));
+          INSERT INTO {{ gad_demo_database }}.t(msg) VALUES('galera-to-async-dr');"
+      args: {executable: /bin/bash}
+
+- name: Row visible on Galera peers
+  hosts: galera
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        for i in $(seq 1 30); do
+          c=$("$CLI" -Nse "SELECT COUNT(*) FROM {{ gad_demo_database }}.t" 2>/dev/null || echo 0)
+          [ "$c" -ge 1 ] && exit 0
+          sleep 1
+        done
+        exit 1
+      args: {executable: /bin/bash}
+      changed_when: false
+
+- name: Row visible on async DR (node4)
+  hosts: gad_dr
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        field() { awk -F': *' '{sub(/^ +/, "", $1)} $1 == v {print $2; exit}' v="$1"; }
+        ST=$("$CLI" -e 'SHOW SLAVE STATUS\G')
+        IO=$(printf '%s\n' "$ST" | field Slave_IO_Running)
+        SQ=$(printf '%s\n' "$ST" | field Slave_SQL_Running)
+        echo "IO=$IO SQL=$SQ"
+        [ "$IO" = "Yes" ] && [ "$SQ" = "Yes" ]
+        for i in $(seq 1 45); do
+          c=$("$CLI" -Nse "SELECT COUNT(*) FROM {{ gad_demo_database }}.t" 2>/dev/null || echo 0)
+          echo "try=$i count=$c"
+          [ "$c" -ge 1 ] && { "$CLI" -e "SELECT * FROM {{ gad_demo_database }}.t;"; exit 0; }
+          sleep 1
+        done
+        exit 1
+      args: {executable: /bin/bash}
+      changed_when: false

@@ -1,0 +1,38 @@
+---
+- name: Insert on primary
+  hosts: del_primary
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - shell: |
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "CREATE DATABASE IF NOT EXISTS {{ delayed_demo_database }};
+          USE {{ delayed_demo_database }};
+          CREATE TABLE IF NOT EXISTS t(id INT PRIMARY KEY AUTO_INCREMENT, msg VARCHAR(64), ts TIMESTAMP DEFAULT CURRENT_TIMESTAMP);
+          INSERT INTO t(msg) VALUES('delay-test');"
+- name: Hot replica has row quickly
+  hosts: del_replica
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - shell: |
+        CLI=$(command -v mariadb || command -v mysql)
+        for i in $(seq 1 15); do
+          c=$("$CLI" -Nse "SELECT COUNT(*) FROM {{ delayed_demo_database }}.t" 2>/dev/null || echo 0)
+          [ "$c" -ge 1 ] && exit 0
+          sleep 1
+        done
+        exit 1
+- name: Show delay on node3
+  hosts: del_delayed
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - shell: |
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e 'SHOW SLAVE STATUS\G' | grep -E 'SQL_Delay|Slave_SQL_Running_State|Seconds_Behind'
+      register: d
+    - debug: {msg: "{{ d.stdout_lines }}"}

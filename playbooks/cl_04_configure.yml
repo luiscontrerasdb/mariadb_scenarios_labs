@@ -1,0 +1,108 @@
+---
+# Set max_connections and create load-test user on node1.
+#
+#   ansible-playbook playbooks/cl_04_configure.yml
+
+- name: Configure connection limits on node1
+  hosts: node1
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Detect OS
+      ansible.builtin.import_tasks: ../tasks/detect_os.yml
+
+    - name: Set connection limits config path
+      ansible.builtin.set_fact:
+        cl_cnf_dest: >-
+          {{
+            mariadb_connection_limits_config_path_rhel
+            if galera_is_rhel_family | bool
+            else mariadb_connection_limits_config_path
+          }}
+
+    - name: Remove leftover Galera / replication config
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ galera_config_path }}"
+        - "{{ galera_config_path_rhel }}"
+        - "{{ mariadb_repl_config_path }}"
+        - "{{ mariadb_repl_config_path_rhel }}"
+      failed_when: false
+
+    - name: Relax bind-address in default server cnf
+      ansible.builtin.replace:
+        path: "{{ item }}"
+        regexp: '^\s*bind-address\s*=\s*127\.0\.0\.1'
+        replace: 'bind-address = 0.0.0.0'
+      loop:
+        - /etc/mysql/mariadb.conf.d/50-server.cnf
+        - /etc/mysql/mysql.conf.d/mysqld.cnf
+        - /etc/my.cnf.d/server.cnf
+        - /etc/my.cnf
+      failed_when: false
+
+    - name: Ensure config dir
+      ansible.builtin.file:
+        path: "{{ cl_cnf_dest | dirname }}"
+        state: directory
+        mode: "0755"
+
+    - name: Deploy connection limits config
+      ansible.builtin.template:
+        src: ../templates/mariadb-connection-limits.cnf.j2
+        dest: "{{ cl_cnf_dest }}"
+        mode: "0644"
+      register: cl_cnf
+
+    - name: Restart MariaDB to apply max_connections
+      ansible.builtin.service:
+        name: mariadb
+        state: restarted
+        enabled: true
+
+    - name: Wait for MariaDB to accept connections
+      ansible.builtin.wait_for:
+        port: 3306
+        host: 127.0.0.1
+        delay: 2
+        timeout: 60
+
+    - name: Verify max_connections setting
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        VAL=$("$CLI" -Nse "SELECT @@max_connections;")
+        echo "max_connections=${VAL} (expected {{ connection_limit_max }})"
+        [ "${VAL}" = "{{ connection_limit_max }}" ]
+      args:
+        executable: /bin/bash
+      register: maxconn_check
+      changed_when: false
+
+    - name: Create load-test user + demo database
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" <<SQL
+        CREATE DATABASE IF NOT EXISTS {{ connection_limit_demo_database }};
+        CREATE USER IF NOT EXISTS '{{ connection_lab_user }}'@'%'
+          IDENTIFIED BY '{{ connection_lab_password }}';
+        GRANT SELECT, PROCESS ON *.* TO '{{ connection_lab_user }}'@'%';
+        GRANT SELECT ON {{ connection_limit_demo_database }}.* TO '{{ connection_lab_user }}'@'%';
+        FLUSH PRIVILEGES;
+        SELECT user, host FROM mysql.user WHERE user='{{ connection_lab_user }}';
+        SQL
+      args:
+        executable: /bin/bash
+      no_log: true
+      changed_when: true
+
+    - name: Connection limits configured
+      ansible.builtin.debug:
+        msg:
+          - "{{ maxconn_check.stdout }}"
+          - "Load user: {{ connection_lab_user }}"

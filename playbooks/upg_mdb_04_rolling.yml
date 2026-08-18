@@ -1,0 +1,168 @@
+---
+# Rolling MariaDB Server upgrade on async topology:
+#   replicas first (repl3_replica), then primary (repl3_primary).
+# Target series: upgrade_mariadb_to_version
+
+- name: Assert FROM != TO
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Require distinct versions
+      ansible.builtin.assert:
+        that:
+          - upgrade_mariadb_from_version | length > 0
+          - upgrade_mariadb_to_version | length > 0
+          - upgrade_mariadb_from_version != upgrade_mariadb_to_version
+        fail_msg: >-
+          Set distinct UPGRADE_MARIADB_FROM / UPGRADE_MARIADB_TO
+          (got from={{ upgrade_mariadb_from_version }} to={{ upgrade_mariadb_to_version }})
+
+- name: Rolling upgrade - replicas first
+  hosts: repl3_replica
+  gather_facts: true
+  become: false
+  serial: 1
+  vars_files:
+    - ../group_vars/all.yml
+    - ../vars/packages.yml
+  vars:
+    upgrade_target_mariadb_version: "{{ upgrade_mariadb_to_version }}"
+    upgrade_include_galera: false
+  tasks:
+    - name: Detect OS
+      ansible.builtin.import_tasks: ../tasks/detect_os.yml
+
+    - name: STOP SLAVE before package upgrade
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "STOP SLAVE;" || true
+      args:
+        executable: /bin/bash
+
+    - name: Reapply MES repo to target
+      ansible.builtin.import_tasks: ../tasks/reapply_mes_repo.yml
+
+    - name: Upgrade MariaDB Server packages + mariadb-upgrade
+      ansible.builtin.import_tasks: ../tasks/upgrade_mes_packages.yml
+
+    - name: START SLAVE after upgrade
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "START SLAVE;"
+        field() { awk -F': *' '{sub(/^ +/, "", $1)} $1 == v {print $2; exit}' v="$1"; }
+        for i in $(seq 1 45); do
+          ST=$("$CLI" -e 'SHOW SLAVE STATUS\G' 2>/dev/null || true)
+          IO=$(printf '%s\n' "$ST" | field Slave_IO_Running)
+          SQ=$(printf '%s\n' "$ST" | field Slave_SQL_Running)
+          [ "$IO" = "Yes" ] && [ "$SQ" = "Yes" ] && { echo "IO=$IO SQL=$SQ"; exit 0; }
+          sleep 2
+        done
+        printf '%s\n' "$ST"
+        exit 1
+      args:
+        executable: /bin/bash
+      register: repl_ok
+      changed_when: false
+
+    - name: Replica healthy after upgrade
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} {{ repl_ok.stdout }}"
+
+- name: Rolling upgrade - primary last
+  hosts: repl3_primary
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+    - ../vars/packages.yml
+  vars:
+    upgrade_target_mariadb_version: "{{ upgrade_mariadb_to_version }}"
+    upgrade_include_galera: false
+  tasks:
+    - name: Detect OS
+      ansible.builtin.import_tasks: ../tasks/detect_os.yml
+
+    - name: Reapply MES repo to target
+      ansible.builtin.import_tasks: ../tasks/reapply_mes_repo.yml
+
+    - name: Upgrade MariaDB Server packages + mariadb-upgrade
+      ansible.builtin.import_tasks: ../tasks/upgrade_mes_packages.yml
+
+- name: Post-upgrade - both replicas still OK + versions
+  hosts: repl3_nodes
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: VERSION() and replica status
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        echo "VERSION=$("$CLI" -Nse 'SELECT VERSION();')"
+        if "$CLI" -e 'SHOW SLAVE STATUS\G' 2>/dev/null | grep -q Slave_IO_Running; then
+          "$CLI" -e 'SHOW SLAVE STATUS\G' \
+            | grep -E 'Master_Host|Slave_IO_Running|Slave_SQL_Running|Seconds_Behind'
+        else
+          echo "role=PRIMARY"
+          "$CLI" -e 'SHOW MASTER STATUS;'
+        fi
+      args:
+        executable: /bin/bash
+      register: post
+      changed_when: false
+
+    - name: Show post-upgrade state
+      ansible.builtin.debug:
+        msg: "{{ post.stdout_lines }}"
+
+- name: CRUD evidence after MariaDB upgrade
+  hosts: repl3_primary
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Write demo row
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" <<SQL
+        CREATE DATABASE IF NOT EXISTS {{ upgrade_demo_database }};
+        USE {{ upgrade_demo_database }};
+        CREATE TABLE IF NOT EXISTS t_upg (
+          id INT PRIMARY KEY AUTO_INCREMENT,
+          msg VARCHAR(64),
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        INSERT INTO t_upg(msg) VALUES('after-mariadb-upgrade');
+        SELECT * FROM t_upg ORDER BY id DESC LIMIT 3;
+        SQL
+      args:
+        executable: /bin/bash
+
+- name: Row on replicas
+  hosts: repl3_replica
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Wait for demo row
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        for i in $(seq 1 30); do
+          c=$("$CLI" -Nse "SELECT COUNT(*) FROM {{ upgrade_demo_database }}.t_upg" 2>/dev/null || echo 0)
+          [ "$c" -ge 1 ] && exit 0
+          sleep 1
+        done
+        exit 1
+      args:
+        executable: /bin/bash

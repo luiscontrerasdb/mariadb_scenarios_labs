@@ -1,0 +1,14 @@
+---
+- name: How to validate backup + PITR lab
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - debug:
+        msg:
+          - "LAB READY - physical backup + point-in-time recovery"
+          - "On node1: ls -la {{ backup_pitr_lab_dir }}/"
+          - "On node1: SELECT * FROM {{ backup_pitr_demo_database }}.t;  # expect row-1 .. row-5"
+          - "Artifacts: base/, coords.txt, before_drop.txt, master_before_drop.txt"

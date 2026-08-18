@@ -1,0 +1,64 @@
+---
+# Break replica with conflicting PK insert. Do NOT skip events (production rebuild path).
+
+- name: Break replica SQL thread
+  hosts: yrb_replica
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - name: Insert conflicting row locally (not logged) then restart replication
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "STOP SLAVE;"
+        "$CLI" -e "SET sql_log_bin=0; INSERT INTO {{ replica_rebuild_demo_database }}.t(id,msg) VALUES(2,'local-conflict'); SET sql_log_bin=1;"
+        "$CLI" -e "START SLAVE;"
+      args:
+        executable: /bin/bash
+
+- name: Primary inserts same PK id=2 (will break replica SQL)
+  hosts: yrb_primary
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - name: INSERT id=2 on primary
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "INSERT INTO {{ replica_rebuild_demo_database }}.t(id,msg) VALUES(2,'from-primary-conflict');"
+      args:
+        executable: /bin/bash
+
+- name: Confirm replica SQL is stopped (no skip / repair)
+  hosts: yrb_replica
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - name: Wait until Slave_SQL_Running=No
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        field() { awk -F': *' '{sub(/^ +/, "", $1)} $1 == v {print $2; exit}' v="$1"; }
+        for i in $(seq 1 30); do
+          ST=$("$CLI" -e 'SHOW SLAVE STATUS\G' 2>/dev/null || true)
+          SQ=$(printf '%s\n' "$ST" | field Slave_SQL_Running)
+          echo "try=$i SQL=$SQ"
+          if [ "$SQ" = "No" ]; then
+            printf '%s\n' "$ST" | grep -E 'Last_SQL_Error|Last_Errno' || true
+            echo "BROKEN_OK (left for rebuild; no sql_slave_skip_counter)"
+            exit 0
+          fi
+          sleep 1
+        done
+        exit 1
+      args:
+        executable: /bin/bash
+      register: broken
+      changed_when: false
+
+    - name: Break state
+      ansible.builtin.debug:
+        msg: "{{ broken.stdout_lines[-8:] }}"

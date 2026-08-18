@@ -1,0 +1,12 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - debug:
+        msg:
+          - "LAB READY - semi-sync (node1 primary, node2+3 replicas)"
+          - "On primary: SHOW STATUS LIKE 'Rpl_semi_sync_master_clients';"
+          - "Expect clients >= 1; IO/SQL=Yes on replicas"

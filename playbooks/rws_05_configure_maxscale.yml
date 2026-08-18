@@ -1,0 +1,56 @@
+---
+# Deploy MaxScale readwritesplit (master_accept_reads=false)
+
+- name: Configure MaxScale readwritesplit
+  hosts: rws_maxscale
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+
+  tasks:
+    - name: Deploy maxscale-rwsplit.cnf
+      ansible.builtin.template:
+        src: ../templates/maxscale-rwsplit.cnf.j2
+        dest: "{{ maxscale_config_path }}"
+        mode: "0640"
+        owner: maxscale
+        group: maxscale
+      register: mx_cnf
+
+    - name: Ensure MaxScale restarted/started
+      ansible.builtin.service:
+        name: maxscale
+        state: "{{ 'restarted' if mx_cnf.changed else 'started' }}"
+        enabled: true
+
+    - name: Wait for RW and RO listeners
+      ansible.builtin.wait_for:
+        port: "{{ item }}"
+        host: 127.0.0.1
+        delay: 1
+        timeout: 90
+      loop:
+        - "{{ maxscale_rw_port }}"
+        - "{{ maxscale_ro_port }}"
+
+    - name: Wait until monitor sees Write + Read
+      ansible.builtin.shell: |
+        set -euo pipefail
+        for i in $(seq 1 45); do
+          OUT=$(maxctrl list servers 2>/dev/null || true)
+          echo "$OUT" | grep -Eqi 'Write|Master' || { sleep 2; continue; }
+          echo "$OUT" | grep -Eqi 'Read|Slave' || { sleep 2; continue; }
+          printf '%s\n' "$OUT"
+          exit 0
+        done
+        maxctrl list servers || true
+        exit 1
+      args:
+        executable: /bin/bash
+      register: mx_srv
+      changed_when: false
+
+    - name: Show servers
+      ansible.builtin.debug:
+        msg: "{{ mx_srv.stdout_lines }}"

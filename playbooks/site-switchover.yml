@@ -1,0 +1,10 @@
+---
+# Initial: node1 primary + node2/3 replicas → promote node2 → node1/3 follow node2
+- import_playbook: 01_clone_vms.yml
+- import_playbook: 02_set_static_ip.yml
+- import_playbook: sw_03_install.yml
+- import_playbook: sw_04_configure.yml
+- import_playbook: sw_05_evidence_before.yml
+- import_playbook: sw_06_switchover.yml
+- import_playbook: sw_07_evidence_after.yml
+- import_playbook: sw_08_howto.yml

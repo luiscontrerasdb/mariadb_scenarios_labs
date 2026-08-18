@@ -1,0 +1,34 @@
+---
+# =============================================================================
+# site-replica-repair.yml (R) - break async replica SQL thread, then repair
+# =============================================================================
+# Self-contained. node1=primary, node2=replica (node3/4 unused).
+# Breaks replica with a conflicting local write, then skips the bad event (lab)
+# and proves replication healthy again.
+#
+#   ansible-playbook playbooks/site-replica-repair.yml
+# =============================================================================
+
+- name: "1/8 Clone VMs"
+  ansible.builtin.import_playbook: 01_clone_vms.yml
+
+- name: "2/8 Static IPs"
+  ansible.builtin.import_playbook: 02_set_static_ip.yml
+
+- name: "3/8 Install MariaDB on rr_nodes"
+  ansible.builtin.import_playbook: rr_03_install.yml
+
+- name: "4/8 Configure GTID replication"
+  ansible.builtin.import_playbook: rr_04_configure.yml
+
+- name: "5/8 Baseline evidence"
+  ansible.builtin.import_playbook: rr_05_evidence_before.yml
+
+- name: "6/8 Break replica + repair"
+  ansible.builtin.import_playbook: rr_06_break_and_repair.yml
+
+- name: "7/8 Evidence after repair"
+  ansible.builtin.import_playbook: rr_07_evidence_after.yml
+
+- name: "8/8 How to validate"
+  ansible.builtin.import_playbook: rr_08_howto.yml

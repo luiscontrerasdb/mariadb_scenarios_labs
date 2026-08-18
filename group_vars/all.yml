@@ -1,0 +1,226 @@
+---
+# =============================================================================
+# EDIT THIS FILE BEFORE THE FIRST RUN
+# Values below are EXAMPLES from one lab. Change them to match YOUR Proxmox,
+# YOUR template, YOUR network, and YOUR MariaDB Enterprise token.
+# See README.md → "What you must change".
+# =============================================================================
+
+# Lab credentials / Proxmox hypervisor (used when Ansible runs from a laptop)
+proxmox_ssh_host: 192.168.8.200          # CHANGE ME: Proxmox IP
+proxmox_ssh_user: root                   # CHANGE ME: SSH user on Proxmox
+proxmox_ssh_password: laboratorio        # CHANGE ME: SSH password on Proxmox
+
+# Template to clone (golden OS image). Lab nodes are NOT this VMID.
+# Example: template 100 → clones 201, 202, 203, 204
+proxmox_template_vmid: 100               # CHANGE ME: your template VMID
+
+# Guest SSH (must match the template image)
+# Dual auth: SSH public key (preferred) + password fallback (never disabled by default)
+guest_user: root                         # CHANGE ME if the template user is not root
+guest_password: laboratorio              # CHANGE ME: must match the template password
+# Paths set by lib/control_node.env.sh → lib/ensure_lab_ssh_key.sh (ansible/.ssh/)
+# Fallback if env empty: ansible/.ssh/id_ed25519_lab relative to inventory dir
+lab_ssh_private_key: "{{ lookup('env', 'LAB_SSH_PRIVATE_KEY') | default((inventory_dir | dirname) ~ '/.ssh/id_ed25519_lab', true) }}"
+lab_ssh_public_key: "{{ lookup('env', 'LAB_SSH_PUBLIC_KEY') | default(lab_ssh_private_key ~ '.pub', true) }}"
+# If true, deploy playbook also turns off PasswordAuthentication in sshd (not recommended for lab)
+lab_ssh_disable_password: false
+
+# Network for cloned guests (CHANGE ME to your lab LAN)
+galera_netmask_cidr: 24
+galera_gateway: 192.168.8.1
+galera_nameservers:
+  - 192.168.8.1
+# Empty = auto-detect NIC (Debian lab often uses ens18, not eth0)
+galera_interface: ""
+
+# MariaDB Enterprise customer download token (REQUIRED for installs)
+# Get it from https://id.mariadb.com → Customer Downloads.
+# Paste YOUR token in the default(...) below. Do not leave YOUR_MARIADB_ENTERPRISE_TOKEN.
+# Override with: export MARIADB_ENTERPRISE_TOKEN='your-customer-key'
+mariadb_enterprise_token: "{{ lookup('env', 'MARIADB_ENTERPRISE_TOKEN') | default('YOUR_MARIADB_ENTERPRISE_TOKEN', true) }}"
+mariadb_es_repo_setup_url: "https://dlm.mariadb.com/enterprise-release-helpers/mariadb_es_repo_setup"
+
+# ===== MariaDB version to install =====
+# Edit the series/version passed to: mariadb_es_repo_setup --mariadb-server-version
+# Examples: "11.4", "10.6", "11.4.5-1" ... "" = script default
+# Override with: export MARIADB_SERVER_VERSION=11.4
+mariadb_server_version: "{{ lookup('env', 'MARIADB_SERVER_VERSION') | default('11.4', true) }}"
+
+# ===== MariaDB root password =====
+# Set it here, or override with: export MARIADB_ROOT_PASSWORD='YourPass'
+# Applied once the cluster is Synced (replicates to all 3 nodes).
+mariadb_root_password: "{{ lookup('env', 'MARIADB_ROOT_PASSWORD') | default('RootLab2026!', true) }}"
+# Keep unix_socket auth for root@localhost in addition to the password
+mariadb_root_keep_socket_auth: true
+
+# Galera
+galera_cluster_name: lab_galera
+# Lab-friendly SST (avoids mariabackup user/grants issues on first join)
+galera_sst_method: rsync
+galera_sst_user: sstuser
+galera_sst_password: SstLab2026!
+galera_config_path: /etc/mysql/mariadb.conf.d/60-galera.cnf
+galera_config_path_rhel: /etc/my.cnf.d/galera.cnf
+
+# Demo DB name used by playbook 05 (evidence + CRUD)
+galera_demo_database: galera_lab_demo
+
+# =============================================================================
+# MaxScale + async replication (site-maxscale.yml)
+#   node1 = MaxScale
+#   node2 = MariaDB primary (master)
+#   node3 = MariaDB replica (slave)
+# =============================================================================
+# Repo source for MaxScale packages:
+#   auto       = try Enterprise (token); on T&C block → Community fallback
+#   enterprise = MariaDB Enterprise MaxScale only (needs T&C accepted in id.mariadb.com)
+#   community  = Community MaxScale via mariadb_repo_setup (no enterprise token)
+maxscale_repo: "{{ lookup('env', 'MAXSCALE_REPO') | default('auto', true) }}"
+# Passed to --mariadb-maxscale-version (empty = script default / latest)
+maxscale_version: "{{ lookup('env', 'MAXSCALE_VERSION') | default('', true) }}"
+# Used only for community fallback when Enterprise T&C is not accepted
+maxscale_community_version: "{{ lookup('env', 'MAXSCALE_COMMUNITY_VERSION') | default('24.02', true) }}"
+mariadb_community_repo_setup_url: "https://r.mariadb.com/downloads/mariadb_repo_setup"
+# MaxScale listener port for apps
+maxscale_rw_port: 4006
+maxscale_ro_port: 4008
+
+# Replication + MaxScale DB users (override with env if you prefer)
+repl_user: repluser
+repl_password: "{{ lookup('env', 'REPL_PASSWORD') | default('ReplLab2026!', true) }}"
+maxscale_monitor_user: maxmon
+maxscale_monitor_password: "{{ lookup('env', 'MAXMON_PASSWORD') | default('MaxMonLab2026!', true) }}"
+maxscale_client_user: maxuser
+maxscale_client_password: "{{ lookup('env', 'MAXUSER_PASSWORD') | default('MaxUserLab2026!', true) }}"
+
+# Fallback server IDs (prefer per-host mariadb_server_id in inventory)
+mariadb_primary_server_id: 2
+mariadb_replica_server_id: 3
+
+# Replication / MaxScale config paths
+mariadb_repl_config_path: /etc/mysql/mariadb.conf.d/60-replication.cnf
+mariadb_repl_config_path_rhel: /etc/my.cnf.d/60-replication.cnf
+maxscale_config_path: /etc/maxscale.cnf
+
+# Demo DB for MaxScale evidence
+maxscale_demo_database: maxscale_lab_demo
+
+# =============================================================================
+# 3-node async replication (site-replication-3-nodes.yml)
+#   node1 = MariaDB primary (master)   server-id=1
+#   node2 = MariaDB replica (slave)    server-id=2
+#   node3 = MariaDB replica (slave)    server-id=3
+# =============================================================================
+repl3_demo_database: repl3_lab_demo
+
+# =============================================================================
+# Extra scenarios (4-VM lab; node4 = 192.168.8.154 / VMID 204)
+# =============================================================================
+delayed_replica_seconds: 60
+semisync_wait_point: AFTER_COMMIT
+semisync_timeout: 10000
+backup_lab_dir: /root/lab_backups
+backup_demo_database: backup_lab_demo
+semisync_demo_database: semisync_lab_demo
+cascade_demo_database: cascade_lab_demo
+delayed_demo_database: delayed_lab_demo
+switchover_demo_database: switchover_lab_demo
+galera_maxscale_demo_database: galera_mx_lab_demo
+mx2_demo_database: mx2_lab_demo
+
+# =============================================================================
+# Upgrade labs (Ansible-driven rolling / package upgrades)
+# Adjacent MES LTS path recommended for Galera rolling: 10.6 → 11.4 (then 11.8).
+# Override with env or -e on the runner.
+# =============================================================================
+upgrade_mariadb_from_version: "{{ lookup('env', 'UPGRADE_MARIADB_FROM') | default('10.6', true) }}"
+upgrade_mariadb_to_version: "{{ lookup('env', 'UPGRADE_MARIADB_TO') | default('11.4', true) }}"
+# Galera rolling uses the same adjacent MES series pattern (galera-enterprise-4 tracks server)
+upgrade_galera_from_version: "{{ lookup('env', 'UPGRADE_GALERA_FROM') | default('10.6', true) }}"
+upgrade_galera_to_version: "{{ lookup('env', 'UPGRADE_GALERA_TO') | default('11.4', true) }}"
+upgrade_maxscale_from_version: "{{ lookup('env', 'UPGRADE_MAXSCALE_FROM') | default('24.02', true) }}"
+upgrade_maxscale_to_version: "{{ lookup('env', 'UPGRADE_MAXSCALE_TO') | default('25.01', true) }}"
+upgrade_demo_database: upgrade_lab_demo
+
+# =============================================================================
+# MaxScale router labs (N = readwritesplit, O = schemarouter)
+# =============================================================================
+# Dedicated RW-split demo DB
+rwsplit_demo_database: rwsplit_lab_demo
+# Schema-sharding: unique DB per backend (set also per-host in inventory)
+maxscale_shard_port: 4010
+shard_schemas:
+  node2: customer_01
+  node3: customer_02
+  node4: customer_03
+shard_shared_database: shard_shared
+shard_demo_table: t_orders
+
+# =============================================================================
+# Support labs (P-T): failover / SST / replica repair / PITR / Galera+async DR
+# =============================================================================
+failover_demo_database: failover_lab_demo
+sst_demo_database: sst_lab_demo
+replica_repair_demo_database: replica_repair_lab_demo
+pitr_demo_database: pitr_lab_demo
+pitr_lab_dir: /root/lab_pitr
+gad_demo_database: galera_async_dr_lab_demo
+
+# =============================================================================
+# Backup + PITR (site-backup-pitr.yml, menu W)
+# =============================================================================
+backup_pitr_demo_database: backup_pitr_lab_demo
+backup_pitr_lab_dir: /root/lab_backup_pitr
+
+# =============================================================================
+# Replica rebuild (site-replica-rebuild.yml, menu Y)
+# =============================================================================
+replica_rebuild_demo_database: replica_rebuild_lab_demo
+replica_rebuild_lab_dir: /root/lab_replica_rebuild
+
+# =============================================================================
+# MariaDB TLS (site-tls.yml, menu Z)
+# =============================================================================
+tls_demo_database: tls_lab_demo
+tls_lab_user: tlsuser
+tls_lab_password: "{{ lookup('env', 'TLS_LAB_PASSWORD') | default('TlsLab2026!', true) }}"
+tls_ssl_dir: /etc/mysql/ssl
+tls_ssl_ca_cn: MariaDB-Lab-CA
+tls_ssl_server_cn: mariadb-lab-node1
+
+# =============================================================================
+# Users and grants (site-users-grants.yml, menu USERS)
+# =============================================================================
+users_grants_demo_database: users_grants_lab_demo
+users_grants_app_ro: app_ro
+users_grants_app_ro_password: "{{ lookup('env', 'APP_RO_PASSWORD') | default('AppRoLab2026!', true) }}"
+users_grants_app_rw: app_rw
+users_grants_app_rw_password: "{{ lookup('env', 'APP_RW_PASSWORD') | default('AppRwLab2026!', true) }}"
+users_grants_zbx_monitor: zbx_monitor
+users_grants_zbx_monitor_password: "{{ lookup('env', 'ZBX_MONITOR_PASSWORD') | default('ZbxMonLab2026!', true) }}"
+
+# =============================================================================
+# Medium-priority labs (AB/AC/AD)
+# =============================================================================
+# AB: MaxScale filters (site-maxscale-filters.yml)
+maxscale_filters_demo_database: mxfilters_lab_demo
+
+# AC: MaxScale ops drills (site-maxscale-ops.yml)
+maxscale_ops_demo_database: mxops_lab_demo
+
+# AD: Connection limits (site-connection-limits.yml)
+connection_limit_max: 20
+connection_limit_extra_attempts: 8
+connection_lab_user: connlab
+connection_lab_password: "{{ lookup('env', 'CONNECTION_LAB_PASSWORD') | default('ConnLab2026!', true) }}"
+connection_limit_demo_database: connlimit_lab_demo
+mariadb_connection_limits_config_path: /etc/mysql/mariadb.conf.d/61-connection-limits.cnf
+mariadb_connection_limits_config_path_rhel: /etc/my.cnf.d/61-connection-limits.cnf
+
+# =============================================================================
+# Galera support drills (U/V/X)
+# =============================================================================
+quorum_demo_database: quorum_lab_demo
+ist_demo_database: ist_lab_demo
+gdf_demo_database: galera_dr_failover_lab_demo

@@ -1,0 +1,38 @@
+---
+# =============================================================================
+# site-maxscale-rwsplit.yml - MaxScale readwritesplit router (Ansible)
+# =============================================================================
+# Topology (4 VMs):
+#   node1 → MaxScale (readwritesplit :4006, readconnroute RO :4008)
+#   node2 → MariaDB PRIMARY
+#   node3 → MariaDB REPLICA
+#   node4 → MariaDB REPLICA
+#
+# Config emphasis: master_accept_reads=false so reads prefer replicas.
+#
+#   ./run_site_maxscale_rwsplit.sh
+# =============================================================================
+
+- name: "1/7 Clone VMs"
+  ansible.builtin.import_playbook: 01_clone_vms.yml
+
+- name: "2/7 Static IPs"
+  ansible.builtin.import_playbook: 02_set_static_ip.yml
+
+- name: "3/7 Install MariaDB on primary + replicas"
+  ansible.builtin.import_playbook: rws_03_install_mariadb.yml
+
+- name: "4/7 Install MaxScale"
+  ansible.builtin.import_playbook: rws_03b_install_maxscale.yml
+
+- name: "5/7 Configure GTID replication"
+  ansible.builtin.import_playbook: rws_04_configure_repl.yml
+
+- name: "6/7 Configure MaxScale readwritesplit"
+  ansible.builtin.import_playbook: rws_05_configure_maxscale.yml
+
+- name: "7/7 Evidence + howto"
+  ansible.builtin.import_playbook: rws_06_evidence.yml
+
+- name: "Howto"
+  ansible.builtin.import_playbook: rws_07_howto.yml

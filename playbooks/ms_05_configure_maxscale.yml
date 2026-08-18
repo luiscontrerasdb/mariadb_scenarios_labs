@@ -1,0 +1,84 @@
+---
+# Deploy MaxScale config on node1 and start the service.
+#
+#   ansible-playbook playbooks/ms_05_configure_maxscale.yml
+
+- name: Configure and start MaxScale
+  hosts: maxscale
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+
+  tasks:
+    - name: Detect OS
+      ansible.builtin.import_tasks: ../tasks/detect_os.yml
+
+    - name: Deploy maxscale.cnf
+      ansible.builtin.template:
+        src: ../templates/maxscale.cnf.j2
+        dest: "{{ maxscale_config_path }}"
+        mode: "0640"
+        owner: maxscale
+        group: maxscale
+      register: mx_cnf
+
+    - name: Ensure MaxScale is started / restarted
+      ansible.builtin.service:
+        name: maxscale
+        state: "{{ 'restarted' if mx_cnf.changed else 'started' }}"
+        enabled: true
+
+    - name: Wait for MaxScale RW listener
+      ansible.builtin.wait_for:
+        port: "{{ maxscale_rw_port }}"
+        host: 127.0.0.1
+        delay: 2
+        timeout: 90
+
+    - name: Wait for MaxScale RO listener
+      ansible.builtin.wait_for:
+        port: "{{ maxscale_ro_port }}"
+        host: 127.0.0.1
+        delay: 1
+        timeout: 60
+
+    - name: Wait until mariadbmon sees primary/write + replica/read
+      ansible.builtin.shell: |
+        set -euo pipefail
+        for i in $(seq 1 45); do
+          OUT=$(maxctrl list servers 2>/dev/null || true)
+          # New MaxScale: Status=Write/Read, Status Info=Primary/Replica.
+          # Older releases: Master/Slave. Accept both terminologies.
+          echo "$OUT" | grep -Eqi 'Write|Master' || { sleep 2; continue; }
+          echo "$OUT" | grep -Eqi 'Read|Slave'   || { sleep 2; continue; }
+          printf '%s\n' "$OUT"
+          exit 0
+        done
+        maxctrl list servers || true
+        maxctrl list monitors || true
+        exit 1
+      args:
+        executable: /bin/bash
+      register: mx_servers
+      changed_when: false
+
+    - name: Show MaxScale servers
+      ansible.builtin.debug:
+        msg: "{{ mx_servers.stdout_lines }}"
+
+    - name: Show MaxScale services / listeners
+      ansible.builtin.shell: |
+        set -euo pipefail
+        echo '=== services ==='
+        maxctrl list services
+        echo '=== listeners ==='
+        maxctrl list listeners
+      args:
+        executable: /bin/bash
+      register: mx_svc
+      changed_when: false
+
+    - name: MaxScale ready
+      ansible.builtin.debug:
+        msg: "{{ mx_svc.stdout_lines }}"

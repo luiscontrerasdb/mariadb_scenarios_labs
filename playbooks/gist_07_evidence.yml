@@ -1,0 +1,49 @@
+---
+- name: Row counts match on all Galera members after IST rejoin
+  hosts: galera
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Assert Synced size=3 and demo row count
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        size=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_cluster_size';" | awk '{print $2}')
+        state=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_local_state_comment';" | awk '{print $2}')
+        count=$("$CLI" -Nse "SELECT COUNT(*) FROM {{ ist_demo_database }}.t" 2>/dev/null || echo 0)
+        echo "{{ inventory_hostname }} size=$size state=$state rows=$count"
+        [ "$size" = "3" ] && [ "$state" = "Synced" ] && [ "$count" = "5" ]
+      args:
+        executable: /bin/bash
+      register: counts
+      changed_when: false
+
+    - name: Show counts
+      ansible.builtin.debug:
+        msg: "{{ counts.stdout }}"
+
+- name: Final row count summary from node1
+  hosts: node1
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Show all IST demo rows
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "SELECT id, msg FROM {{ ist_demo_database }}.t ORDER BY id;"
+        "$CLI" -e "
+          SHOW STATUS LIKE 'wsrep_cluster_size';
+          SHOW STATUS LIKE 'wsrep_local_state_comment';"
+      args:
+        executable: /bin/bash
+      register: summary
+      changed_when: false
+
+    - name: Print summary
+      ansible.builtin.debug:
+        msg: "{{ summary.stdout_lines + ['OK: 5 rows on all Galera members after IST rejoin.'] }}"

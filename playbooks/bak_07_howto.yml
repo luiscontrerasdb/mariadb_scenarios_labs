@@ -1,0 +1,10 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  tasks:
+    - debug:
+        msg:
+          - "LAB READY - backup/rebuild replica via mariadb-backup"
+          - "Backup kept on primary under /root/lab_backups"

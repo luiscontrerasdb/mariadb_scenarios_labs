@@ -1,0 +1,13 @@
+---
+- name: How to validate replica repair lab
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  become: false
+  tasks:
+    - debug:
+        msg:
+          - "LAB READY - async replica repair (support drill)"
+          - "On node2: SHOW SLAVE STATUS\\G  # IO=Yes SQL=Yes"
+          - "On node1: INSERT into {{ replica_repair_demo_database | default('replica_repair_lab_demo') }}.t and read on node2"
+          - "Note: sql_slave_skip_counter is a lab shortcut; production often rebuilds the replica"

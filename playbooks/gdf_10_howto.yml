@@ -1,0 +1,19 @@
+---
+- name: How to validate Galera DR failover lab
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Print cheat sheet
+      ansible.builtin.debug:
+        msg:
+          - "LAB READY - Galera site down, async DR promotion (support architecture)"
+          - "Topology: node1-3 Galera (stopped), node4 promoted async DR"
+          - "On node4: SELECT @@read_only;  # expect 0"
+          - "On node4: SHOW SLAVE STATUS\\G  # empty after RESET SLAVE ALL"
+          - "On node4: SELECT * FROM {{ gdf_demo_database }}.t;  # includes after-dr-promotion"
+          - "On node1-3: systemctl is-active mariadb  # inactive (simulated site down)"
+          - "Compare with scenario T (site-galera-async-dr): DR stays replica until manual promotion"

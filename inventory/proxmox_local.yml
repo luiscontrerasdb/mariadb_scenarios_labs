@@ -1,0 +1,17 @@
+---
+# Proxmox host - when Ansible runs ON the Proxmox hypervisor itself
+# Connection: local (no SSH to self; qm runs in-process on this host).
+#
+# Selected automatically by lib/control_node.env.sh when /etc/pve exists,
+# or forced with:  export LAB_CONTROL_NODE=proxmox
+
+all:
+  children:
+    proxmox:
+      hosts:
+        pve:
+          ansible_connection: local
+          ansible_host: localhost
+          ansible_python_interpreter: /usr/bin/python3
+          # Keep labels for playbooks/docs that read these vars
+          ansible_user: root

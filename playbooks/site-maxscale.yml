@@ -1,0 +1,36 @@
+---
+# =============================================================================
+# site-maxscale.yml - MaxScale + async primary/replica lab
+# =============================================================================
+# Topology (same VMs as Galera site - do NOT run both topologies at once):
+#   node1 / 192.168.8.151  → MaxScale (RW :4006, RO :4008)
+#   node2 / 192.168.8.152  → MariaDB primary (master)
+#   node3 / 192.168.8.153  → MariaDB replica (slave)
+#
+# Proxmox : 192.168.8.200  root / laboratorio
+# Guests  : root / laboratorio (+ lab SSH key after 02_set_static_ip)
+#
+# Logging:
+#   ./run_site_maxscale.sh
+# =============================================================================
+
+- name: "1/7 Clone, start, force IP via guest-agent, wait SSH"
+  ansible.builtin.import_playbook: 01_clone_vms.yml
+
+- name: "2/7 Persist static IP (ifupdown / netplan / NetworkManager)"
+  ansible.builtin.import_playbook: 02_set_static_ip.yml
+
+- name: "3/7 MES repo + MariaDB on primary/replica + MaxScale on node1"
+  ansible.builtin.import_playbook: ms_03_install_mariadb_repl.yml
+
+- name: "4/7 GTID async replication (node2 → node3) + MaxScale users"
+  ansible.builtin.import_playbook: ms_04_configure_replication.yml
+
+- name: "5/7 Configure MaxScale (mariadbmon + readwritesplit)"
+  ansible.builtin.import_playbook: ms_05_configure_maxscale.yml
+
+- name: "6/7 Evidence: replication + CRUD via MaxScale"
+  ansible.builtin.import_playbook: ms_06_maxscale_evidence_crud.yml
+
+- name: "7/7 How to validate (commands cheat sheet)"
+  ansible.builtin.import_playbook: ms_07_howto_validate.yml

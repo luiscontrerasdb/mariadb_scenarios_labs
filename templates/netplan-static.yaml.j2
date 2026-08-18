@@ -1,0 +1,13 @@
+network:
+  version: 2
+  renderer: networkd
+  ethernets:
+    {{ galera_iface | default(galera_interface) }}:
+      dhcp4: false
+      addresses:
+        - {{ galera_node_ip }}/{{ galera_netmask_cidr }}
+      routes:
+        - to: default
+          via: {{ galera_gateway }}
+      nameservers:
+        addresses: {{ galera_nameservers | to_json }}

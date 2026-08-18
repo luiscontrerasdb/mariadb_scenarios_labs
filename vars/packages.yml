@@ -1,0 +1,109 @@
+---
+# Supported OS matrix for site.yml / Galera lab.
+# Versions are explicit on purpose; unknown versions fail fast.
+galera_supported_os:
+  debian:
+    majors: ["11", "12", "13"]
+    net_default: ifupdown
+  ubuntu:
+    versions: ["22.04", "24.04", "26.04"]
+    net_default: netplan
+  rhel:
+    majors: ["8", "9", "10"]
+    net_default: networkmanager
+  almalinux:
+    majors: ["8", "9", "10"]
+    net_default: networkmanager
+
+# MariaDB Enterprise uses galera-enterprise-4 (NOT community galera-4).
+# Package names are the same across the versions listed above (MES repo).
+galera_packages_map:
+  ubuntu:
+    prereq:
+      - curl
+      - apt-transport-https
+      - ca-certificates
+      - gnupg
+      - rsync
+      - python3
+    server:
+      - mariadb-server
+      - mariadb-client
+      - galera-enterprise-4
+      - mariadb-backup
+    conflict:
+      - galera-4
+  debian:
+    prereq:
+      - curl
+      - apt-transport-https
+      - ca-certificates
+      - gnupg
+      - rsync
+      - python3
+      - ifupdown
+    server:
+      - mariadb-server
+      - mariadb-client
+      - galera-enterprise-4
+      - mariadb-backup
+    conflict:
+      - galera-4
+  almalinux:
+    prereq:
+      - curl
+      - ca-certificates
+      - rsync
+      - python3
+      - NetworkManager
+    server:
+      - MariaDB-server
+      - MariaDB-client
+      - galera-enterprise-4
+      - MariaDB-backup
+    conflict:
+      - galera-4
+  rhel:
+    prereq:
+      - curl
+      - ca-certificates
+      - rsync
+      - python3
+      - NetworkManager
+    server:
+      - MariaDB-server
+      - MariaDB-client
+      - galera-enterprise-4
+      - MariaDB-backup
+    conflict:
+      - galera-4
+
+# MariaDB Server only (async primary/replica - NO Galera packages)
+mariadb_server_only_map:
+  ubuntu:
+    prereq: [curl, apt-transport-https, ca-certificates, gnupg, python3]
+    server: [mariadb-server, mariadb-client]
+  debian:
+    prereq: [curl, apt-transport-https, ca-certificates, gnupg, python3, ifupdown]
+    server: [mariadb-server, mariadb-client]
+  almalinux:
+    prereq: [curl, ca-certificates, python3, NetworkManager]
+    server: [MariaDB-server, MariaDB-client]
+  rhel:
+    prereq: [curl, ca-certificates, python3, NetworkManager]
+    server: [MariaDB-server, MariaDB-client]
+
+# MaxScale (MariaDB Enterprise MaxScale repo)
+maxscale_packages_map:
+  ubuntu:
+    prereq: [curl, apt-transport-https, ca-certificates, gnupg, python3]
+    server: [maxscale]
+  debian:
+    prereq: [curl, apt-transport-https, ca-certificates, gnupg, python3, ifupdown]
+    server: [maxscale]
+  almalinux:
+    prereq: [curl, ca-certificates, python3, NetworkManager]
+    server: [maxscale]
+  rhel:
+    prereq: [curl, ca-certificates, python3, NetworkManager]
+    server: [maxscale]

@@ -1,0 +1,19 @@
+---
+- name: How to validate MaxScale readwritesplit lab
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Cheat sheet
+      ansible.builtin.debug:
+        msg:
+          - "LAB READY - MaxScale readwritesplit (Ansible)"
+          - "node1 MaxScale :{{ maxscale_rw_port }} RW / :{{ maxscale_ro_port }} RO"
+          - "node2 primary; node3+node4 replicas"
+          - "master_accept_reads=false → SELECTs prefer replicas"
+          - "ssh root@192.168.8.151 - maxctrl list servers"
+          - "mysql -h127.0.0.1 -P{{ maxscale_rw_port }} -umaxuser -p'…' -e 'SELECT @@hostname, @@read_only;'"
+          - "mysql -h127.0.0.1 -P{{ maxscale_ro_port }} -umaxuser -p'…' -e 'SELECT @@hostname, @@read_only;'"

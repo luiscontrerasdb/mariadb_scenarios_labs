@@ -1,0 +1,133 @@
+---
+# =============================================================================
+# site-verify.yml (VERIFY) - Health check for lab nodes (no clone/destroy)
+# =============================================================================
+# Checks only (does NOT install packages or configure a topology):
+#   - SSH reachable (wait_for_connection + ansible ping)
+#   - Optional MariaDB SELECT 1 (report only if not installed)
+#   - BatchMode SSH key auth from control node
+#
+# For full scenarios (A-AD, etc.): even if VMs already exist, those sites still
+# run install/configure after skipping qm clone - use VERIFY for smoke only.
+# See README §5.0 "If lab VMs already exist".
+#
+#   source ./lib/control_node.env.sh
+#   ./run_site_verify.sh
+#   ansible-playbook playbooks/site-verify.yml
+#   ./run_lab_menu.sh -c VERIFY -y
+# =============================================================================
+
+- name: "Verify SSH + Ansible connectivity on lab_nodes"
+  hosts: lab_nodes
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Wait for SSH
+      ansible.builtin.wait_for_connection:
+        timeout: 30
+        delay: 1
+        sleep: 2
+      register: ssh_wait
+      failed_when: false
+
+    - name: Ansible ping
+      ansible.builtin.ping:
+      register: ping_result
+      failed_when: false
+
+    - name: Probe MariaDB (report only)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if ! command -v mariadb >/dev/null 2>&1 && ! command -v mysql >/dev/null 2>&1; then
+          echo "NOT_INSTALLED"
+          exit 0
+        fi
+        if ! systemctl is-active mariadb >/dev/null 2>&1 && ! systemctl is-active mysqld >/dev/null 2>&1; then
+          echo "NOT_RUNNING"
+          exit 0
+        fi
+        CLI=$(command -v mariadb || command -v mysql)
+        OUT=$("$CLI" -Nse "SELECT 1 AS ok;" 2>&1) || {
+          echo "QUERY_FAILED"
+          exit 0
+        }
+        echo "OK (${OUT})"
+      args:
+        executable: /bin/bash
+      register: mariadb_probe
+      changed_when: false
+      failed_when: false
+
+    - name: Store verify status on this host
+      ansible.builtin.set_fact:
+        verify_ssh_ok: "{{ ssh_wait is succeeded and ping_result is succeeded }}"
+        verify_mariadb_status: "{{ mariadb_probe.stdout | default('UNKNOWN') | trim }}"
+
+- name: "Prove SSH key auth from control node"
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Resolve lab key path
+      ansible.builtin.set_fact:
+        _lab_priv: "{{ lab_ssh_private_key | trim }}"
+
+    - name: SSH BatchMode key probe for every lab node
+      ansible.builtin.command:
+        argv:
+          - ssh
+          - -i
+          - "{{ _lab_priv }}"
+          - -o
+          - BatchMode=yes
+          - -o
+          - IdentitiesOnly=yes
+          - -o
+          - StrictHostKeyChecking=no
+          - -o
+          - UserKnownHostsFile=/dev/null
+          - -o
+          - ConnectTimeout=15
+          - "{{ guest_user | default('root') }}@{{ hostvars[item].ansible_host }}"
+          - echo
+          - KEY_AUTH_OK
+      loop: "{{ groups['lab_nodes'] }}"
+      register: _key_probes
+      changed_when: false
+      failed_when: false
+      when: _lab_priv | length > 0
+
+    - name: Build summary lines
+      ansible.builtin.set_fact:
+        verify_report: "{{ verify_report | default([]) + [ _line ] }}"
+      vars:
+        _ssh: "{{ 'OK' if hostvars[item].verify_ssh_ok | default(false) else 'FAIL' }}"
+        _mdb: "{{ hostvars[item].verify_mariadb_status | default('UNKNOWN') }}"
+        _key: >-
+          {{
+            'SKIP (source ./lib/control_node.env.sh)'
+            if (_lab_priv | length == 0)
+            else (
+              'OK'
+              if (
+                (_key_probes.results | selectattr('item', 'equalto', item) | first).rc | default(1)
+              ) == 0
+              else 'FAIL'
+            )
+          }}
+        _line: "{{ item }} ({{ hostvars[item].ansible_host }}): SSH={{ _ssh }} | MariaDB={{ _mdb }} | Key={{ _key }}"
+      loop: "{{ groups['lab_nodes'] }}"
+
+    - name: Print VERIFY summary
+      ansible.builtin.debug:
+        msg:
+          - "================================================================"
+          - " LAB VERIFY SUMMARY (no clone / no destroy)"
+          - "================================================================"
+          - "{{ verify_report | default(['(no nodes in lab_nodes group)']) }}"
+          - "================================================================"

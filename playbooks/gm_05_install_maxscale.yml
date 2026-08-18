@@ -1,0 +1,16 @@
+---
+# Install MaxScale on node4 (in front of Galera on node1-3)
+- name: Install MaxScale on node4
+  hosts: maxscale_galera
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+    - ../vars/packages.yml
+
+  tasks:
+    - name: Detect OS
+      ansible.builtin.import_tasks: ../tasks/detect_os.yml
+
+    - name: Install MaxScale
+      ansible.builtin.import_tasks: ../tasks/install_maxscale.yml

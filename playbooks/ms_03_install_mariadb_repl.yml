@@ -1,0 +1,275 @@
+---
+# Install MariaDB Enterprise Server on primary + replica (NO Galera).
+# Also prepares MaxScale repo on node1 (MaxScale package installed later).
+#
+#   ansible-playbook playbooks/ms_03_install_mariadb_repl.yml
+
+- name: Install MariaDB on primary and replica
+  hosts: mariadb_repl
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+    - ../vars/packages.yml
+
+  tasks:
+    - name: Require token
+      ansible.builtin.assert:
+        that: mariadb_enterprise_token | length > 0
+        fail_msg: "mariadb_enterprise_token is empty"
+
+    - name: Detect OS
+      ansible.builtin.import_tasks: ../tasks/detect_os.yml
+
+    - name: Select server-only packages
+      ansible.builtin.set_fact:
+        ms_prereq: "{{ mariadb_server_only_map[galera_os_family].prereq }}"
+        ms_server: "{{ mariadb_server_only_map[galera_os_family].server }}"
+
+    - name: Store customer token
+      ansible.builtin.copy:
+        dest: /root/.mariadb_enterprise_token
+        content: "{{ mariadb_enterprise_token }}\n"
+        mode: "0600"
+
+    - name: Install prereqs (apt)
+      ansible.builtin.apt:
+        name: "{{ ms_prereq }}"
+        state: present
+        update_cache: true
+      when: galera_is_debian_family | bool
+
+    - name: Install prereqs (dnf)
+      ansible.builtin.dnf:
+        name: "{{ ms_prereq }}"
+        state: present
+      when: galera_is_rhel_family | bool
+
+    - name: Download mariadb_es_repo_setup
+      ansible.builtin.get_url:
+        url: "{{ mariadb_es_repo_setup_url }}"
+        dest: /root/mariadb_es_repo_setup
+        mode: "0755"
+
+    - name: Apply MES repos (skip MaxScale on DB nodes)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        TOKEN=$(cat /root/.mariadb_enterprise_token)
+        CMD=(/root/mariadb_es_repo_setup --token="${TOKEN}" --apply --skip-maxscale)
+        {% if mariadb_server_version | length > 0 %}
+        CMD+=(--mariadb-server-version={{ mariadb_server_version }})
+        {% endif %}
+        "${CMD[@]}"
+      args:
+        executable: /bin/bash
+      register: es_repo
+      changed_when: "'already' not in (es_repo.stdout | default('') | lower)"
+
+    - name: Remove Galera packages if present (clean async topology)
+      ansible.builtin.package:
+        name:
+          - galera-4
+          - galera-enterprise-4
+        state: absent
+      failed_when: false
+
+    - name: Install MariaDB Server (apt)
+      ansible.builtin.apt:
+        name: "{{ ms_server }}"
+        state: present
+        update_cache: true
+      when: galera_is_debian_family | bool
+
+    - name: Install MariaDB Server (dnf)
+      ansible.builtin.dnf:
+        name: "{{ ms_server }}"
+        state: present
+      when: galera_is_rhel_family | bool
+
+    - name: Ensure mariadb is running
+      ansible.builtin.service:
+        name: mariadb
+        state: started
+        enabled: true
+
+    - name: Set MariaDB root password
+      ansible.builtin.shell: |
+        set -euo pipefail
+        mysql -e "ALTER USER 'root'@'localhost' IDENTIFIED BY '{{ mariadb_root_password }}'; FLUSH PRIVILEGES;" \
+          || mysql -uroot -p'{{ mariadb_root_password }}' -e "SELECT 1;" 
+      args:
+        executable: /bin/bash
+      no_log: true
+      changed_when: true
+
+    - name: Write /root/.my.cnf
+      ansible.builtin.copy:
+        dest: /root/.my.cnf
+        content: |
+          [client]
+          user=root
+          password={{ mariadb_root_password }}
+        mode: "0600"
+      no_log: true
+
+    - name: Done
+      ansible.builtin.debug:
+        msg: "MariaDB {{ mariadb_server_version }} installed on {{ inventory_hostname }} ({{ galera_os_family }} {{ galera_os_version }})"
+
+- name: Install MaxScale package on node1
+  hosts: maxscale
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+    - ../vars/packages.yml
+
+  tasks:
+    - name: Detect OS
+      ansible.builtin.import_tasks: ../tasks/detect_os.yml
+
+    - name: Select MaxScale packages
+      ansible.builtin.set_fact:
+        mx_prereq: "{{ maxscale_packages_map[galera_os_family].prereq }}"
+        mx_pkgs: "{{ maxscale_packages_map[galera_os_family].server }}"
+        mx_use_enterprise: "{{ maxscale_repo in ['auto', 'enterprise'] }}"
+        mx_allow_community_fallback: "{{ maxscale_repo in ['auto', 'community'] }}"
+
+    - name: Store customer token
+      ansible.builtin.copy:
+        dest: /root/.mariadb_enterprise_token
+        content: "{{ mariadb_enterprise_token }}\n"
+        mode: "0600"
+      when: mx_use_enterprise | bool
+
+    - name: Install prereqs (apt)
+      ansible.builtin.apt:
+        name: "{{ mx_prereq }}"
+        state: present
+        update_cache: true
+      when: galera_is_debian_family | bool
+
+    - name: Install prereqs (dnf)
+      ansible.builtin.dnf:
+        name: "{{ mx_prereq }}"
+        state: present
+      when: galera_is_rhel_family | bool
+
+    - name: Download mariadb_es_repo_setup
+      ansible.builtin.get_url:
+        url: "{{ mariadb_es_repo_setup_url }}"
+        dest: /root/mariadb_es_repo_setup
+        mode: "0755"
+      when: mx_use_enterprise | bool
+
+    - name: Try Enterprise MaxScale repository
+      ansible.builtin.shell: |
+        set -euo pipefail
+        TOKEN=$(cat /root/.mariadb_enterprise_token)
+        CMD=(/root/mariadb_es_repo_setup --token="${TOKEN}" --apply --skip-server --skip-enterprise-tools)
+        {% if maxscale_version | length > 0 %}
+        CMD+=(--mariadb-maxscale-version={{ maxscale_version }})
+        {% endif %}
+        "${CMD[@]}"
+      args:
+        executable: /bin/bash
+      register: mx_ent_repo
+      failed_when: false
+      changed_when: mx_ent_repo.rc == 0 and "'already' not in (mx_ent_repo.stdout | default('') | lower)"
+      when: mx_use_enterprise | bool
+
+    - name: Detect Enterprise MaxScale T&C / repo failure
+      ansible.builtin.set_fact:
+        mx_enterprise_ok: "{{ (mx_use_enterprise | bool) and ((mx_ent_repo.rc | default(1)) == 0) }}"
+        mx_tc_blocked: >-
+          {{
+            (mx_use_enterprise | bool) and (
+              ('accept the required terms' in (mx_ent_repo.stderr | default('') | lower)) or
+              ('accept the required terms' in (mx_ent_repo.stdout | default('') | lower))
+            )
+          }}
+
+    - name: Warn if Enterprise MaxScale blocked by T&C
+      ansible.builtin.debug:
+        msg:
+          - "Enterprise MaxScale repo blocked (terms & conditions not accepted)."
+          - "Accept here (browser, MariaDB ID): https://id.mariadb.com/tc/accept/23/?callback=https%3A//mariadb.com/downloads/"
+          - "Then re-run with MAXSCALE_REPO=enterprise, or continue with Community MaxScale fallback (maxscale_repo=auto)."
+      when:
+        - mx_use_enterprise | bool
+        - not (mx_enterprise_ok | bool)
+        - mx_tc_blocked | bool
+
+    - name: Fail if enterprise-only and repo failed
+      ansible.builtin.fail:
+        msg: >-
+          Enterprise MaxScale repository failed (rc={{ mx_ent_repo.rc | default('n/a') }}).
+          If T&C: accept https://id.mariadb.com/tc/accept/23/?callback=https%3A//mariadb.com/downloads/
+          Or set maxscale_repo=auto|community for Community MaxScale fallback.
+          stderr: {{ mx_ent_repo.stderr | default('') }}
+      when:
+        - maxscale_repo == 'enterprise'
+        - not (mx_enterprise_ok | bool)
+
+    - name: Download community mariadb_repo_setup (MaxScale fallback)
+      ansible.builtin.get_url:
+        url: "{{ mariadb_community_repo_setup_url }}"
+        dest: /root/mariadb_repo_setup
+        mode: "0755"
+      when:
+        - mx_allow_community_fallback | bool
+        - (maxscale_repo == 'community') or (not (mx_enterprise_ok | bool))
+
+    - name: Apply Community MaxScale repository
+      ansible.builtin.shell: |
+        set -euo pipefail
+        # MaxScale only - do not touch MariaDB Server packages on this host
+        VER="{{ maxscale_version if (maxscale_version | length > 0) else maxscale_community_version }}"
+        /root/mariadb_repo_setup \
+          --skip-server \
+          --skip-tools \
+          --mariadb-maxscale-version="${VER}"
+      args:
+        executable: /bin/bash
+      register: mx_com_repo
+      when:
+        - mx_allow_community_fallback | bool
+        - (maxscale_repo == 'community') or (not (mx_enterprise_ok | bool))
+      changed_when: "'already' not in (mx_com_repo.stdout | default('') | lower)"
+
+    - name: Remember which MaxScale repo was used
+      ansible.builtin.set_fact:
+        maxscale_repo_used: >-
+          {{
+            'enterprise' if (mx_enterprise_ok | default(false) | bool)
+            else ('community' if (mx_allow_community_fallback | bool) else 'none')
+          }}
+
+    - name: Install MaxScale (apt)
+      ansible.builtin.apt:
+        name: "{{ mx_pkgs }}"
+        state: present
+        update_cache: true
+      when: galera_is_debian_family | bool
+
+    - name: Install MaxScale (dnf)
+      ansible.builtin.dnf:
+        name: "{{ mx_pkgs }}"
+        state: present
+      when: galera_is_rhel_family | bool
+
+    - name: Install MariaDB client on MaxScale node (evidence CRUD)
+      ansible.builtin.apt:
+        name: mariadb-client
+        state: present
+      when: galera_is_debian_family | bool
+
+    - name: Install MariaDB client on MaxScale node (evidence CRUD) dnf
+      ansible.builtin.dnf:
+        name: MariaDB-client
+        state: present
+      when: galera_is_rhel_family | bool
+
+    - name: Done
+      ansible.builtin.debug:
+        msg: "MaxScale installed on {{ inventory_hostname }} (repo={{ maxscale_repo_used | default('unknown') }})"

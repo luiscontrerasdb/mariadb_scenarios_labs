@@ -1,0 +1,47 @@
+---
+# =============================================================================
+# site-upgrade-maxscale.yml - Ansible upgrade of MaxScale (async backends)
+# =============================================================================
+# Self-contained FROM → TO (no prior site required).
+# Do NOT run site-maxscale.yml first - this playbook installs MaxScale FROM itself.
+#
+# Fully Ansible-driven:
+#   1) Deploy MaxScale+primary/replica with MaxScale FROM series
+#   2) Upgrade MaxScale package to TO series (backends unchanged)
+#   3) Evidence via maxctrl + CRUD
+#
+# Defaults:
+#   UPGRADE_MAXSCALE_FROM=24.02   UPGRADE_MAXSCALE_TO=25.01
+#
+#   ./run_site_upgrade_maxscale.sh
+# =============================================================================
+
+- name: "1/9 Clone VMs"
+  ansible.builtin.import_playbook: 01_clone_vms.yml
+
+- name: "2/9 Static IPs"
+  ansible.builtin.import_playbook: 02_set_static_ip.yml
+
+- name: "3/9 Install MariaDB + MaxScale FROM series"
+  ansible.builtin.import_playbook: ms_03_install_mariadb_repl.yml
+  vars:
+    maxscale_version: "{{ upgrade_maxscale_from_version }}"
+    maxscale_community_version: "{{ upgrade_maxscale_from_version }}"
+
+- name: "4/9 Configure replication + MaxScale users"
+  ansible.builtin.import_playbook: ms_04_configure_replication.yml
+
+- name: "5/9 Configure MaxScale"
+  ansible.builtin.import_playbook: ms_05_configure_maxscale.yml
+
+- name: "6/9 Baseline evidence (pre-upgrade)"
+  ansible.builtin.import_playbook: ms_06_maxscale_evidence_crud.yml
+
+- name: "7/9 Upgrade MaxScale TO series (Ansible)"
+  ansible.builtin.import_playbook: upg_mx_08_upgrade.yml
+
+- name: "8/9 Post evidence (reuse MaxScale CRUD checks)"
+  ansible.builtin.import_playbook: ms_06_maxscale_evidence_crud.yml
+
+- name: "9/9 How to validate"
+  ansible.builtin.import_playbook: upg_mx_09_howto.yml

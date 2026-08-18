@@ -1,0 +1,53 @@
+---
+- name: Prove TLS works for tls_lab_user and fails without SSL when possible
+  hosts: tls_primary
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        OUT=$("$CLI" --ssl --ssl-ca="{{ tls_ssl_dir }}/ca.pem" \
+          -u"{{ tls_lab_user }}" -p'{{ tls_lab_password }}' \
+          -Nse "SHOW STATUS LIKE 'have_ssl';" 2>/dev/null || true)
+        echo "$OUT"
+        echo "$OUT" | grep -qi 'YES'
+        "$CLI" --ssl --ssl-ca="{{ tls_ssl_dir }}/ca.pem" \
+          -u"{{ tls_lab_user }}" -p'{{ tls_lab_password }}' \
+          -e "SELECT COUNT(*) FROM {{ tls_demo_database }}.t;"
+        echo SSL_CONNECT_OK
+      args: {executable: /bin/bash}
+      register: ssl_ok
+      changed_when: false
+      no_log: true
+
+    - shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        if "$CLI" -u"{{ tls_lab_user }}" -p'{{ tls_lab_password }}' \
+          -e "SELECT 1;" 2>/dev/null; then
+          echo "PLAIN_ALLOWED (MariaDB did not enforce SSL on this build)"
+          exit 0
+        fi
+        echo "PLAIN_DENIED_OK"
+        exit 0
+      args: {executable: /bin/bash}
+      register: plain_denied
+      changed_when: false
+      no_log: true
+
+    - shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -Nse "SHOW STATUS LIKE 'have_ssl';"
+        "$CLI" -e "SELECT user,host,ssl_type FROM mysql.user WHERE user='{{ tls_lab_user }}';"
+      args: {executable: /bin/bash}
+      register: ssl_status
+      changed_when: false
+
+    - debug:
+        msg:
+          - "{{ ssl_ok.stdout_lines }}"
+          - "{{ plain_denied.stdout_lines }}"
+          - "{{ ssl_status.stdout_lines }}"

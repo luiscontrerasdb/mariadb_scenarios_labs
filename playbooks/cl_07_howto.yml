@@ -1,0 +1,54 @@
+---
+# Final how-to: validate connection limits lab.
+#
+#   ansible-playbook playbooks/cl_07_howto.yml
+
+- name: "How to validate (cheat sheet)"
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  vars:
+    node_ip: "{{ hostvars['node1'].ansible_host | default('192.168.8.151') }}"
+  tasks:
+    - name: Print validation guide
+      ansible.builtin.debug:
+        msg:
+          - "================================================================"
+          - " LAB READY - MariaDB connection limits"
+          - "================================================================"
+          - " Topology:"
+          - "   node1 {{ node_ip }}  -> standalone MariaDB (max_connections={{ connection_limit_max }})"
+          - "   node2/node3 cloned but unused in this lab"
+          - ""
+          - " 1) Confirm max_connections"
+          - "    ssh root@{{ node_ip }}"
+          - "    mysql -e \"SELECT @@max_connections; SHOW VARIABLES LIKE 'max_connections';\""
+          - ""
+          - " 2) Watch live connection count"
+          - "    watch -n1 \"mysql -e 'SHOW STATUS LIKE \\\"Threads_connected\\\";'\""
+          - ""
+          - " 3) Manual load test (open many sessions)"
+          - "    for i in $(seq 1 {{ (connection_limit_max | int) + 5 }}); do"
+          - "      mysql -h127.0.0.1 -u{{ connection_lab_user }} -p'{{ connection_lab_password }}' \\"
+          - "        -e 'SELECT SLEEP(60);' &"
+          - "    done"
+          - "    # Expect: ERROR 1040 (HY000): Too many connections"
+          - ""
+          - " 4) Check error counter"
+          - "    mysql -e \"SHOW STATUS LIKE 'Connection_errors_max_connections';\""
+          - "    mysql -e \"SHOW STATUS LIKE 'Max_used_connections';\""
+          - ""
+          - " 5) Clean up background sessions"
+          - "    pkill -f 'mysql.*SLEEP' || true"
+          - ""
+          - " Credentials:"
+          - "   root           : {{ mariadb_root_password }}"
+          - "   load test user : {{ connection_lab_user }} / {{ connection_lab_password }}"
+          - ""
+          - " Re-run load test only:"
+          - "   ansible-playbook playbooks/cl_05_load.yml"
+          - "   ansible-playbook playbooks/cl_06_evidence.yml"
+          - "================================================================"

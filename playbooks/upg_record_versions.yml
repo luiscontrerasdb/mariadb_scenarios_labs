@@ -1,0 +1,23 @@
+---
+# Capture VERSION() on all hosts before upgrade lab continues
+- name: Record pre-upgrade MariaDB versions
+  hosts: "{{ upgrade_version_hosts | default('lab_nodes') }}"
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: VERSION()
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -Nse "SELECT VERSION();"
+      args:
+        executable: /bin/bash
+      register: ver
+      changed_when: false
+      failed_when: false
+
+    - name: Show
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} VERSION()={{ ver.stdout | default('n/a') | trim }}"

@@ -1,0 +1,5 @@
+# TLS settings for MariaDB lab (self-signed)
+[mysqld]
+ssl-ca = {{ tls_ssl_dir }}/ca.pem
+ssl-cert = {{ tls_ssl_dir }}/server-cert.pem
+ssl-key = {{ tls_ssl_dir }}/server-key.pem

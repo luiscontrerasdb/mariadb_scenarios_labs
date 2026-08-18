@@ -1,0 +1,112 @@
+---
+# Physical mariadb-backup, more writes, DROP, restore datadir, mysqlbinlog replay
+
+- name: Backup + PITR drill on primary
+  hosts: bp_primary
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - name: Seed demo table
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" <<SQL
+        USE {{ backup_pitr_demo_database }};
+        CREATE TABLE IF NOT EXISTS t(
+          id INT PRIMARY KEY AUTO_INCREMENT,
+          msg VARCHAR(64)
+        );
+        INSERT INTO t(msg) VALUES('row-1'),('row-2'),('row-3');
+        SQL
+      args:
+        executable: /bin/bash
+
+    - name: Take physical backup and record binlog coordinates
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        BASE={{ backup_pitr_lab_dir }}/base
+        META={{ backup_pitr_lab_dir }}/coords.txt
+        rm -rf "$BASE"
+        mkdir -p "$BASE"
+        mariadb-backup --backup --target-dir="$BASE" --user=root
+        if [ -f "$BASE/xtrabackup_binlog_info" ]; then
+          read -r FILE POS _ < "$BASE/xtrabackup_binlog_info"
+        else
+          FILE=$("$CLI" -Nse "SHOW MASTER STATUS" | awk '{print $1}')
+          POS=$("$CLI" -Nse "SHOW MASTER STATUS" | awk '{print $2}')
+        fi
+        echo "FILE=${FILE}" > "$META"
+        echo "POS=${POS}" >> "$META"
+        echo "BACKUP_OK file=$FILE pos=$POS"
+        cat "$META"
+      args:
+        executable: /bin/bash
+      register: backup_step
+
+    - name: More writes after backup (recovered via binlog replay)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "INSERT INTO {{ backup_pitr_demo_database }}.t(msg) VALUES('row-4'),('row-5');"
+        FILE=$("$CLI" -Nse "SHOW MASTER STATUS" | awk '{print $1}')
+        POS=$("$CLI" -Nse "SHOW MASTER STATUS" | awk '{print $2}')
+        echo "FILE=${FILE}" > "{{ backup_pitr_lab_dir }}/before_drop.txt"
+        echo "POS=${POS}" >> "{{ backup_pitr_lab_dir }}/before_drop.txt"
+        "$CLI" -e "SHOW MASTER STATUS\G" > "{{ backup_pitr_lab_dir }}/master_before_drop.txt"
+        echo "BEFORE_DROP file=$FILE pos=$POS"
+      args:
+        executable: /bin/bash
+
+    - name: Accidental DROP TABLE
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "DROP TABLE {{ backup_pitr_demo_database }}.t;"
+        echo "DROPPED"
+      args:
+        executable: /bin/bash
+
+    - name: Prepare backup, restore datadir, replay binlog until before DROP
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        BASE={{ backup_pitr_lab_dir }}/base
+        DATADIR=$("$CLI" -Nse "SELECT @@datadir;" | tr -d '[:space:]')
+        [ -n "$DATADIR" ] || DATADIR=/var/lib/mysql
+
+        mariadb-backup --prepare --target-dir="$BASE"
+
+        systemctl stop mariadb
+        TS=$(date +%Y%m%d%H%M%S)
+        mv "$DATADIR" "${DATADIR}.broken.${TS}"
+        mkdir -p "$DATADIR"
+        mariadb-backup --copy-back --target-dir="$BASE"
+        chown -R mysql:mysql "$DATADIR"
+        systemctl start mariadb
+        sleep 3
+
+        START_FILE=$(awk -F= '/^FILE=/{print $2}' "{{ backup_pitr_lab_dir }}/coords.txt")
+        START_POS=$(awk -F= '/^POS=/{print $2}' "{{ backup_pitr_lab_dir }}/coords.txt")
+        STOP_FILE=$(awk -F= '/^FILE=/{print $2}' "{{ backup_pitr_lab_dir }}/before_drop.txt")
+        STOP_POS=$(awk -F= '/^POS=/{print $2}' "{{ backup_pitr_lab_dir }}/before_drop.txt")
+
+        BINLOG_DIR=$("$CLI" -Nse "SELECT @@log_bin_basename;" | xargs dirname)
+        if [ "$START_FILE" = "$STOP_FILE" ]; then
+          mysqlbinlog --start-position="$START_POS" --stop-position="$STOP_POS" \
+            "${BINLOG_DIR}/${START_FILE}" | "$CLI"
+        else
+          mysqlbinlog --start-position="$START_POS" "${BINLOG_DIR}/${START_FILE}" | "$CLI"
+          mysqlbinlog --stop-position="$STOP_POS" "${BINLOG_DIR}/${STOP_FILE}" | "$CLI"
+        fi
+
+        echo "PITR_REPLAY_OK start=${START_FILE}:${START_POS} stop=${STOP_FILE}:${STOP_POS}"
+        "$CLI" -e "SELECT id,msg FROM {{ backup_pitr_demo_database }}.t ORDER BY id;"
+      args:
+        executable: /bin/bash
+      register: pitr
+
+    - name: PITR drill output
+      ansible.builtin.debug:
+        msg: "{{ pitr.stdout_lines }}"

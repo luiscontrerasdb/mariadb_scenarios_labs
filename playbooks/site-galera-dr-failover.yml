@@ -1,0 +1,40 @@
+---
+# =============================================================================
+# site-galera-dr-failover.yml (X) - Galera site down, promote async DR
+# =============================================================================
+# Self-contained.
+#   node1-3 = Galera (with binlog for DR)
+#   node4   = async replica of node1, promoted when Galera site is stopped
+#
+#   ansible-playbook playbooks/site-galera-dr-failover.yml
+# =============================================================================
+
+- name: "1/10 Clone VMs"
+  ansible.builtin.import_playbook: 01_clone_vms.yml
+
+- name: "2/10 Static IPs"
+  ansible.builtin.import_playbook: 02_set_static_ip.yml
+
+- name: "3/10 MES + Galera on node1-3"
+  ansible.builtin.import_playbook: 03_mariadb_enterprise_repo.yml
+
+- name: "4/10 Bootstrap Galera"
+  ansible.builtin.import_playbook: 04_configure_galera.yml
+
+- name: "5/10 Enable binlog on Galera + install DR node"
+  ansible.builtin.import_playbook: gad_05_binlog_and_dr_install.yml
+
+- name: "6/10 Configure async replication node4 <- node1"
+  ansible.builtin.import_playbook: gad_06_configure_dr.yml
+
+- name: "7/10 Seed demo data for DR failover"
+  ansible.builtin.import_playbook: gdf_07_seed.yml
+
+- name: "8/10 Simulate Galera site down and promote node4"
+  ansible.builtin.import_playbook: gdf_08_failover.yml
+
+- name: "9/10 Evidence after DR promotion"
+  ansible.builtin.import_playbook: gdf_09_evidence.yml
+
+- name: "10/10 How to validate"
+  ansible.builtin.import_playbook: gdf_10_howto.yml

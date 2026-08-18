@@ -1,0 +1,32 @@
+---
+- name: Write on cascade primary
+  hosts: cas_primary
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - shell: |
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "CREATE DATABASE IF NOT EXISTS {{ cascade_demo_database }};
+          USE {{ cascade_demo_database }};
+          CREATE TABLE IF NOT EXISTS t(id INT PRIMARY KEY AUTO_INCREMENT, msg VARCHAR(64));
+          INSERT INTO t(msg) VALUES('via cascade'); SELECT * FROM t ORDER BY id DESC LIMIT 3;"
+      register: w
+    - debug: {msg: "{{ w.stdout_lines }}"}
+- name: Prove chain Master_Host
+  hosts: cas_mid,cas_leaf
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - shell: |
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e 'SHOW SLAVE STATUS\G' | grep -E 'Master_Host|Slave_IO_Running|Slave_SQL_Running'
+        for i in $(seq 1 30); do
+          c=$("$CLI" -Nse "SELECT COUNT(*) FROM {{ cascade_demo_database }}.t" 2>/dev/null || echo 0)
+          [ "$c" -ge 1 ] && { "$CLI" -e "SELECT * FROM {{ cascade_demo_database }}.t;"; exit 0; }
+          sleep 1
+        done
+        exit 1
+      register: e
+    - debug: {msg: "{{ e.stdout_lines }}"}

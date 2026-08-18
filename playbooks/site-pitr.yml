@@ -1,0 +1,33 @@
+---
+# =============================================================================
+# site-pitr.yml (S) - point-in-time recovery drill
+# =============================================================================
+# Self-contained on node1:
+#   1) Install MariaDB + binlog
+#   2) Load data, take logical dump (consistent backup)
+#   3) More writes, then DROP TABLE (accident)
+#   4) Restore dump + replay binlog up to before DROP
+#
+#   ansible-playbook playbooks/site-pitr.yml
+# =============================================================================
+
+- name: "1/7 Clone VMs"
+  ansible.builtin.import_playbook: 01_clone_vms.yml
+
+- name: "2/7 Static IPs"
+  ansible.builtin.import_playbook: 02_set_static_ip.yml
+
+- name: "3/7 Install MariaDB (+ backup tools unused; dump-based PITR)"
+  ansible.builtin.import_playbook: pitr_03_install.yml
+
+- name: "4/7 Configure primary binlog"
+  ansible.builtin.import_playbook: pitr_04_configure.yml
+
+- name: "5/7 Dump, accident DROP, restore + binlog replay"
+  ansible.builtin.import_playbook: pitr_05_pitr_drill.yml
+
+- name: "6/7 Evidence"
+  ansible.builtin.import_playbook: pitr_06_evidence.yml
+
+- name: "7/7 How to validate"
+  ansible.builtin.import_playbook: pitr_07_howto.yml

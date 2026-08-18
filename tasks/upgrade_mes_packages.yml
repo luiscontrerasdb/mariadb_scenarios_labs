@@ -1,0 +1,81 @@
+---
+# Upgrade MariaDB Server packages to whatever the (reapplied) MES repo offers.
+# Optional: upgrade_include_galera | bool - also upgrade galera-enterprise-4
+# Expects: detect_os; packages.yml loaded; repo already points at target series.
+
+- name: Select package lists for upgrade
+  ansible.builtin.set_fact:
+    upg_server_pkgs: >-
+      {{
+        (galera_packages_map[galera_os_family].server
+          if (upgrade_include_galera | default(false) | bool)
+          else mariadb_server_only_map[galera_os_family].server)
+      }}
+
+- name: Record VERSION() before package upgrade
+  ansible.builtin.shell: |
+    set -euo pipefail
+    CLI=$(command -v mariadb || command -v mysql)
+    "$CLI" -Nse "SELECT VERSION();" 2>/dev/null || echo "down"
+  args:
+    executable: /bin/bash
+  register: upg_ver_before
+  changed_when: false
+  failed_when: false
+
+- name: Upgrade MariaDB packages (apt)
+  ansible.builtin.apt:
+    name: "{{ upg_server_pkgs }}"
+    state: latest
+    update_cache: true
+  when: galera_is_debian_family | bool
+  register: upg_apt
+
+- name: Upgrade MariaDB packages (dnf)
+  ansible.builtin.dnf:
+    name: "{{ upg_server_pkgs }}"
+    state: latest
+  when: galera_is_rhel_family | bool
+  register: upg_dnf
+
+- name: Ensure mariadb is started after package upgrade
+  ansible.builtin.service:
+    name: mariadb
+    state: started
+    enabled: true
+
+- name: Wait for MariaDB port
+  ansible.builtin.wait_for:
+    port: 3306
+    host: 127.0.0.1
+    delay: 2
+    timeout: 120
+
+- name: Run mariadb-upgrade (skip binlog - important for Galera / replicas)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    if command -v mariadb-upgrade >/dev/null 2>&1; then
+      mariadb-upgrade --skip-write-binlog
+    elif command -v mysql_upgrade >/dev/null 2>&1; then
+      mysql_upgrade --skip-write-binlog
+    else
+      echo "mariadb-upgrade not found; skipping (often auto on MES)"
+    fi
+  args:
+    executable: /bin/bash
+  register: upg_mysql_upgrade
+  changed_when: "'already upgraded' not in (upg_mysql_upgrade.stdout | default('') | lower)"
+
+- name: Record VERSION() after upgrade
+  ansible.builtin.shell: |
+    set -euo pipefail
+    CLI=$(command -v mariadb || command -v mysql)
+    "$CLI" -Nse "SELECT VERSION();"
+  args:
+    executable: /bin/bash
+  register: upg_ver_after
+  changed_when: false
+
+- name: Show upgrade VERSION() delta
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }}: {{ upg_ver_before.stdout | default('?') | trim }} → {{ upg_ver_after.stdout | trim }}"

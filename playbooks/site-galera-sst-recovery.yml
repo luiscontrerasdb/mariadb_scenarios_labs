@@ -1,0 +1,33 @@
+---
+# =============================================================================
+# site-galera-sst-recovery.yml (Q) - force SST and rejoin
+# =============================================================================
+# Self-contained. Installs Galera, proves healthy cluster, wipes node3 datadir
+# to force State Snapshot Transfer, then verifies Synced size=3 again.
+#
+#   ansible-playbook playbooks/site-galera-sst-recovery.yml
+# =============================================================================
+
+- name: "1/8 Clone VMs"
+  ansible.builtin.import_playbook: 01_clone_vms.yml
+
+- name: "2/8 Static IPs"
+  ansible.builtin.import_playbook: 02_set_static_ip.yml
+
+- name: "3/8 MES + Galera packages"
+  ansible.builtin.import_playbook: 03_mariadb_enterprise_repo.yml
+
+- name: "4/8 Configure and bootstrap Galera"
+  ansible.builtin.import_playbook: 04_configure_galera.yml
+
+- name: "5/8 Baseline evidence"
+  ansible.builtin.import_playbook: 05_galera_evidence_crud.yml
+
+- name: "6/8 Force SST on node3 (wipe datadir)"
+  ansible.builtin.import_playbook: gsr_06_force_sst.yml
+
+- name: "7/8 Evidence after SST rejoin"
+  ansible.builtin.import_playbook: gsr_07_evidence.yml
+
+- name: "8/8 How to validate"
+  ansible.builtin.import_playbook: gsr_08_howto.yml

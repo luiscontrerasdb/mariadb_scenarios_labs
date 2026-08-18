@@ -1,0 +1,26 @@
+---
+# =============================================================================
+# EDIT THIS FILE: hostname, Proxmox VMID, and guest IP for each lab VM.
+# Keep this list IN SYNC with inventory/lab_nodes.yml (same name, vmid, ip).
+# These are the VMs Ansible clones from proxmox_template_vmid (group_vars).
+# Example values only — change them to free VMIDs and IPs on YOUR network.
+# =============================================================================
+#
+# Clone map: template (proxmox_template_vmid) -> node1..node4
+galera_vms:
+  - name: node1
+    vmid: 201
+    ip: 192.168.8.151
+    bootstrap: true
+  - name: node2
+    vmid: 202
+    ip: 192.168.8.152
+    bootstrap: false
+  - name: node3
+    vmid: 203
+    ip: 192.168.8.153
+    bootstrap: false
+  - name: node4
+    vmid: 204
+    ip: 192.168.8.154
+    bootstrap: false

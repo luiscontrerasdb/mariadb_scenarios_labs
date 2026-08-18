@@ -1,0 +1,169 @@
+---
+# Set a static IP on each guest, then deploy the lab SSH public key
+# (playbooks/ssh_deploy_keys.yml) while keeping password auth.
+# Network backend depends on OS (see tasks/detect_os.yml):
+#   Debian 11/12/13          -> ifupdown (or netplan if installed)
+#   Ubuntu 22.04/24.04/26.04 -> netplan
+#   RHEL / Alma 8/9/10       -> NetworkManager
+#
+#   ansible-playbook playbooks/02_set_static_ip.yml
+#   # (also imported by every topology site-*.yml and site-create-vms.yml)
+
+- name: Ensure static IP and hostname on lab nodes
+  hosts: lab_nodes
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+
+  tasks:
+    - name: Detect OS / version / net backend
+      ansible.builtin.import_tasks: ../tasks/detect_os.yml
+
+    - name: Detect primary ethernet interface
+      ansible.builtin.shell: |
+        ip -o link show | awk -F': ' '$2 !~ /lo|vir|docker|br-|veth|tun|wg/ {gsub(/@.*/,"",$2); print $2; exit}'
+      args:
+        executable: /bin/bash
+      register: detected_iface
+      changed_when: false
+
+    - name: Set galera_iface
+      ansible.builtin.set_fact:
+        galera_iface: "{{ galera_interface if (galera_interface | default('') | length > 0) else (detected_iface.stdout | trim) }}"
+
+    - name: Fail if no interface found
+      ansible.builtin.fail:
+        msg: "No ethernet interface detected. Set galera_interface in group_vars/all.yml (e.g. ens18, eth0, enp0s3)."
+      when: galera_iface | length == 0
+
+    - name: Show interface + backend
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }}: iface={{ galera_iface }}
+          os={{ galera_os_family }} {{ galera_os_version }}
+          net_backend={{ galera_net_backend }}
+
+    - name: Disable cloud-init network rewrites (if present)
+      ansible.builtin.copy:
+        dest: /etc/cloud/cloud.cfg.d/99-disable-network-config.cfg
+        content: |
+          network: {config: disabled}
+        mode: "0644"
+      failed_when: false
+
+    - name: Set hostname
+      ansible.builtin.hostname:
+        name: "{{ inventory_hostname }}"
+
+    - name: /etc/hosts entry
+      ansible.builtin.lineinfile:
+        path: /etc/hosts
+        regexp: "^{{ galera_node_ip | regex_escape }}\\s+"
+        line: "{{ galera_node_ip }} {{ inventory_hostname }}"
+
+    # -------- ifupdown (Debian default; also a fallback) --------
+    - name: Ensure ifupdown present
+      ansible.builtin.apt:
+        name: ifupdown
+        state: present
+        update_cache: true
+      when: galera_net_backend == 'ifupdown' and (galera_is_debian_family | bool)
+
+    - name: Deploy /etc/network/interfaces.d static
+      ansible.builtin.template:
+        src: ../templates/interfaces-static.j2
+        dest: /etc/network/interfaces.d/99-galera-static
+        mode: "0644"
+      when: galera_net_backend == 'ifupdown'
+      notify: Restart networking ifupdown
+
+    - name: Ensure interfaces sources interfaces.d
+      ansible.builtin.lineinfile:
+        path: /etc/network/interfaces
+        line: "source /etc/network/interfaces.d/*"
+        create: true
+        mode: "0644"
+      when: galera_net_backend == 'ifupdown'
+
+    - name: Apply static IP immediately (ip route; all backends)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        IFACE="{{ galera_iface }}"
+        IP="{{ galera_node_ip }}"
+        MASK="{{ galera_netmask_cidr }}"
+        GW="{{ galera_gateway }}"
+        ip addr flush dev "$IFACE" || true
+        ip addr add "$IP/$MASK" dev "$IFACE"
+        ip link set "$IFACE" up
+        ip route replace default via "$GW" || true
+        ip -br a
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    # -------- netplan (Ubuntu default; Debian if netplan exists) --------
+    - name: Ensure netplan.io present
+      ansible.builtin.apt:
+        name: netplan.io
+        state: present
+        update_cache: true
+      when: galera_net_backend == 'netplan' and (galera_is_debian_family | bool)
+
+    - name: Deploy netplan static
+      ansible.builtin.template:
+        src: ../templates/netplan-static.yaml.j2
+        dest: /etc/netplan/99-galera-static.yaml
+        mode: "0600"
+      when: galera_net_backend == 'netplan'
+      notify: Apply netplan
+
+    # -------- NetworkManager (RHEL / Alma) --------
+    - name: Ensure NetworkManager present (dnf)
+      ansible.builtin.dnf:
+        name: NetworkManager
+        state: present
+      when: galera_net_backend == 'networkmanager' and (galera_use_dnf | bool)
+
+    - name: NetworkManager running
+      ansible.builtin.service:
+        name: NetworkManager
+        state: started
+        enabled: true
+      when: galera_net_backend == 'networkmanager'
+
+    - name: Deploy NM keyfile
+      ansible.builtin.template:
+        src: ../templates/nm-static.nmconnection.j2
+        dest: /etc/NetworkManager/system-connections/galera-static.nmconnection
+        mode: "0600"
+      when: galera_net_backend == 'networkmanager'
+      notify: Reload NetworkManager
+
+    - name: Flush handlers
+      ansible.builtin.meta: flush_handlers
+
+  handlers:
+    - name: Apply netplan
+      ansible.builtin.command: netplan apply
+
+    - name: Restart networking ifupdown
+      ansible.builtin.shell: |
+        systemctl restart networking 2>/dev/null || \
+          systemctl restart NetworkManager-wait-online 2>/dev/null || true
+        ifdown {{ galera_iface }} 2>/dev/null || true
+        ifup {{ galera_iface }} 2>/dev/null || true
+      args:
+        executable: /bin/bash
+
+    - name: Reload NetworkManager
+      ansible.builtin.shell: |
+        nmcli connection reload
+        nmcli connection down galera-static || true
+        nmcli connection up galera-static
+      args:
+        executable: /bin/bash
+
+# After IP/hostname: install control-node SSH pubkey (password auth stays on)
+- name: "Deploy lab SSH keys (dual auth)"
+  ansible.builtin.import_playbook: ssh_deploy_keys.yml

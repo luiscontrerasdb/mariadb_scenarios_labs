@@ -1,0 +1,13 @@
+---
+- name: How to validate PITR lab
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  become: false
+  tasks:
+    - debug:
+        msg:
+          - "LAB READY - point-in-time recovery (support drill)"
+          - "On node1: ls -la /root/lab_pitr/"
+          - "On node1: SELECT * FROM pitr_lab_demo.t;  # expect row-1 .. row-5"
+          - "Artifacts: base.sql, coords.txt, before_drop.txt, master_*.txt"

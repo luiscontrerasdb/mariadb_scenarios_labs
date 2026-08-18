@@ -1,0 +1,106 @@
+---
+# CRUD on quorum demo DB after bootstrap recovery
+
+- name: Create quorum demo DB and seed from node1
+  hosts: node1
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: CREATE DATABASE + table + seed row
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" <<SQL
+        CREATE DATABASE IF NOT EXISTS \`{{ quorum_demo_database }}\`;
+        CREATE TABLE IF NOT EXISTS {{ quorum_demo_database }}.t (
+          id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+          created_on_node VARCHAR(64) NOT NULL,
+          payload VARCHAR(255) NOT NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB;
+        INSERT INTO {{ quorum_demo_database }}.t (created_on_node, payload)
+        VALUES ('node1', 'post-bootstrap seed');
+        SELECT * FROM {{ quorum_demo_database }}.t;
+        SQL
+      args:
+        executable: /bin/bash
+      register: seed
+      changed_when: true
+
+    - name: Show seed
+      ansible.builtin.debug:
+        msg: "{{ seed.stdout_lines }}"
+
+- name: CRUD from node2 and node3
+  hosts: node2,node3
+  gather_facts: false
+  become: false
+  serial: 1
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: INSERT from this node
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "
+          INSERT INTO {{ quorum_demo_database }}.t (created_on_node, payload)
+          VALUES ('{{ inventory_hostname }}', 'INSERT after quorum recovery');"
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: UPDATE row from node1 on node2
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "
+          UPDATE {{ quorum_demo_database }}.t
+          SET payload='UPDATED by node2'
+          WHERE created_on_node='node1' AND payload='post-bootstrap seed';"
+      args:
+        executable: /bin/bash
+      when: inventory_hostname == 'node2'
+      changed_when: true
+
+    - name: DELETE one row from node3
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "
+          DELETE FROM {{ quorum_demo_database }}.t
+          WHERE created_on_node='node3';"
+      args:
+        executable: /bin/bash
+      when: inventory_hostname == 'node3'
+      changed_when: true
+
+- name: Evidence on all Galera members
+  hosts: galera
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Assert Synced size=3 and show demo rows
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        size=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_cluster_size';" | awk '{print $2}')
+        state=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_local_state_comment';" | awk '{print $2}')
+        status=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_cluster_status';" | awk '{print $2}')
+        echo "=== {{ inventory_hostname }} size=$size state=$state status=$status ==="
+        [ "$size" = "3" ] && [ "$state" = "Synced" ] && [ "$status" = "Primary" ]
+        "$CLI" -e "
+          SELECT COUNT(*) AS row_count FROM {{ quorum_demo_database }}.t;
+          SELECT id, created_on_node, payload FROM {{ quorum_demo_database }}.t ORDER BY id;"
+      args:
+        executable: /bin/bash
+      register: ev
+      changed_when: false
+
+    - name: Show evidence
+      ansible.builtin.debug:
+        msg: "{{ ev.stdout_lines }}"

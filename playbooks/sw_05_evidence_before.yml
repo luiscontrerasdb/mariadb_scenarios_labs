@@ -1,0 +1,120 @@
+---
+# Evidence: both replicas healthy + CRUD on primary replicates to node2 and node3.
+#
+#   ansible-playbook playbooks/r3_05_evidence_crud.yml
+
+- name: "Evidence A - both replicas IO/SQL running"
+  hosts: sw_replica
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Assert Slave_IO and Slave_SQL are Yes
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        field() { awk -F': *' '{sub(/^ +/, "", $1)} $1 == v {print $2; exit}' v="$1"; }
+        ST=$("$CLI" -e 'SHOW SLAVE STATUS\G')
+        IO=$(printf '%s\n' "$ST" | field Slave_IO_Running)
+        SQ=$(printf '%s\n' "$ST" | field Slave_SQL_Running)
+        LAG=$(printf '%s\n' "$ST" | field Seconds_Behind_Master)
+        HOST=$(printf '%s\n' "$ST" | field Master_Host)
+        echo "{{ inventory_hostname }} Master_Host=$HOST IO=$IO SQL=$SQ lag=$LAG"
+        [ "$IO" = "Yes" ] && [ "$SQ" = "Yes" ]
+      args:
+        executable: /bin/bash
+      register: repl_ok
+      changed_when: false
+
+    - name: Show replica assert
+      ansible.builtin.debug:
+        msg: "{{ repl_ok.stdout }}"
+
+- name: "Evidence B - CRUD on primary (node1)"
+  hosts: sw_primary
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  vars:
+    demo_db: "{{ switchover_demo_database }}"
+  tasks:
+    - name: CREATE DATABASE + table + INSERT on primary
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" <<SQL
+        CREATE DATABASE IF NOT EXISTS \`{{ demo_db }}\`;
+        USE \`{{ demo_db }}\`;
+        CREATE TABLE IF NOT EXISTS t_primary (
+          id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+          source VARCHAR(64) NOT NULL,
+          payload VARCHAR(255) NOT NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB;
+        INSERT INTO t_primary (source, payload)
+          VALUES ('node1-primary', 'write on master');
+        SELECT @@hostname AS host, @@server_id AS sid;
+        SELECT * FROM t_primary ORDER BY id DESC LIMIT 5;
+        SQL
+      args:
+        executable: /bin/bash
+      register: crud_pri
+      changed_when: true
+
+    - name: Show primary CRUD
+      ansible.builtin.debug:
+        msg: "{{ crud_pri.stdout_lines }}"
+
+- name: "Evidence C - same rows on both replicas"
+  hosts: sw_replica
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  vars:
+    demo_db: "{{ switchover_demo_database }}"
+  tasks:
+    - name: Wait until demo table exists and has rows
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        for i in $(seq 1 30); do
+          CNT=$("$CLI" -Nse "SELECT COUNT(*) FROM information_schema.tables
+            WHERE table_schema='{{ demo_db }}' AND table_name='t_primary';" 2>/dev/null || echo 0)
+          if [ "${CNT}" = "1" ]; then
+            ROWS=$("$CLI" -Nse "SELECT COUNT(*) FROM {{ demo_db }}.t_primary;")
+            if [ "${ROWS}" -ge 1 ]; then
+              echo "=== {{ inventory_hostname }} (server_id=$( "$CLI" -Nse 'SELECT @@server_id;' )) ==="
+              "$CLI" -e "SELECT id, source, payload, created_at FROM {{ demo_db }}.t_primary ORDER BY id;"
+              exit 0
+            fi
+          fi
+          sleep 1
+        done
+        echo "table/rows not replicated yet on {{ inventory_hostname }}"
+        exit 1
+      args:
+        executable: /bin/bash
+      register: repl_data
+      changed_when: false
+
+    - name: Data on replica
+      ansible.builtin.debug:
+        msg: "{{ repl_data.stdout_lines }}"
+
+- name: "Evidence D - topology summary"
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Print roles
+      ansible.builtin.debug:
+        msg:
+          - "node1 {{ hostvars['node1'].ansible_host }} = PRIMARY (server-id={{ hostvars['node1'].mariadb_server_id }})"
+          - "node2 {{ hostvars['node2'].ansible_host }} = REPLICA  (server-id={{ hostvars['node2'].mariadb_server_id }})"
+          - "node3 {{ hostvars['node3'].ansible_host }} = REPLICA  (server-id={{ hostvars['node3'].mariadb_server_id }})"

@@ -1,0 +1,159 @@
+---
+# Evidence: replication healthy + CRUD via MaxScale (node1:4006).
+#
+#   ansible-playbook playbooks/ms_06_maxscale_evidence_crud.yml
+
+- name: "Evidence A - replica IO/SQL running"
+  hosts: mariadb_replica
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Assert Slave_IO and Slave_SQL are Yes
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        # Never use --skip-column-names with \G: it strips the field labels
+        field() { awk -F': *' '{sub(/^ +/, "", $1)} $1 == v {print $2; exit}' v="$1"; }
+        ST=$("$CLI" -e 'SHOW SLAVE STATUS\G')
+        IO=$(printf '%s\n' "$ST" | field Slave_IO_Running)
+        SQ=$(printf '%s\n' "$ST" | field Slave_SQL_Running)
+        LAG=$(printf '%s\n' "$ST" | field Seconds_Behind_Master)
+        echo "Slave_IO_Running=$IO Slave_SQL_Running=$SQ Seconds_Behind_Master=$LAG"
+        [ "$IO" = "Yes" ] && [ "$SQ" = "Yes" ]
+      args:
+        executable: /bin/bash
+      register: repl_ok
+      changed_when: false
+
+    - name: Show replica assert
+      ansible.builtin.debug:
+        msg: "{{ repl_ok.stdout }}"
+
+- name: "Evidence B - MaxScale sees primary/write + replica/read"
+  hosts: maxscale
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: maxctrl list servers
+      ansible.builtin.command: maxctrl list servers
+      register: mx_list
+      changed_when: false
+      failed_when: >
+        (
+          ('Write' not in mx_list.stdout) and
+          ('Master' not in mx_list.stdout)
+        ) or
+        (
+          ('Read' not in mx_list.stdout) and
+          ('Slave' not in mx_list.stdout)
+        )
+
+    - name: Show servers
+      ansible.builtin.debug:
+        msg: "{{ mx_list.stdout_lines }}"
+
+- name: "Evidence C - CRUD via MaxScale RW port"
+  hosts: maxscale
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  vars:
+    demo_db: "{{ maxscale_demo_database }}"
+    mx_host: "127.0.0.1"
+  tasks:
+    - name: CREATE DATABASE + table + INSERT via MaxScale
+      ansible.builtin.shell: |
+        set -euo pipefail
+        mysql -h{{ mx_host }} -P{{ maxscale_rw_port }} \
+          -u{{ maxscale_client_user }} -p'{{ maxscale_client_password }}' \
+          --protocol=TCP --abort-source-on-error <<SQL
+        CREATE DATABASE IF NOT EXISTS \`{{ demo_db }}\`;
+        CREATE TABLE IF NOT EXISTS \`{{ demo_db }}\`.t_via_maxscale (
+          id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+          source VARCHAR(64) NOT NULL,
+          payload VARCHAR(255) NOT NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB;
+        INSERT INTO \`{{ demo_db }}\`.t_via_maxscale (source, payload)
+          VALUES ('maxscale-rw', 'write through readwritesplit');
+        SQL
+      args:
+        executable: /bin/bash
+      no_log: true
+      register: crud_rw
+      changed_when: true
+
+    - name: Show RW CRUD result
+      ansible.builtin.shell: |
+        mysql -h{{ mx_host }} -P{{ maxscale_rw_port }} \
+          -u{{ maxscale_client_user }} -p'{{ maxscale_client_password }}' \
+          -e "SELECT id, source, payload, created_at FROM {{ demo_db }}.t_via_maxscale ORDER BY id;"
+      register: crud_show
+      no_log: true
+      changed_when: false
+
+    - name: CRUD via RW OK
+      ansible.builtin.debug:
+        msg: "{{ crud_show.stdout_lines }}"
+
+- name: "Evidence D - row visible on replica (async lag)"
+  hosts: mariadb_replica
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  vars:
+    demo_db: "{{ maxscale_demo_database }}"
+  tasks:
+    - name: Wait until demo table exists on replica
+      ansible.builtin.shell: |
+        set -euo pipefail
+        for i in $(seq 1 30); do
+          CNT=$(mysql -Nse "SELECT COUNT(*) FROM information_schema.tables
+            WHERE table_schema='{{ demo_db }}' AND table_name='t_via_maxscale';" || echo 0)
+          if [ "${CNT}" = "1" ]; then
+            mysql -e "SELECT id, source, payload FROM {{ demo_db }}.t_via_maxscale ORDER BY id;"
+            exit 0
+          fi
+          sleep 1
+        done
+        echo "table not replicated yet"
+        exit 1
+      args:
+        executable: /bin/bash
+      register: repl_data
+      changed_when: false
+
+    - name: Data on replica
+      ansible.builtin.debug:
+        msg: "{{ repl_data.stdout_lines }}"
+
+- name: "Evidence E - read via MaxScale RO port"
+  hosts: maxscale
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  vars:
+    demo_db: "{{ maxscale_demo_database }}"
+  tasks:
+    - name: SELECT via RO listener
+      ansible.builtin.shell: |
+        set -euo pipefail
+        mysql -h127.0.0.1 -P{{ maxscale_ro_port }} \
+          -u{{ maxscale_client_user }} -p'{{ maxscale_client_password }}' \
+          -e "SELECT COUNT(*) AS rows_via_ro FROM {{ demo_db }}.t_via_maxscale;"
+      args:
+        executable: /bin/bash
+      no_log: true
+      register: ro_sel
+      changed_when: false
+
+    - name: RO read OK
+      ansible.builtin.debug:
+        msg: "{{ ro_sel.stdout_lines }}"

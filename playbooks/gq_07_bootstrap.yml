@@ -1,0 +1,119 @@
+---
+# Bootstrap node1 after quorum loss; rejoin node2 and node3
+
+- name: Bootstrap node1 (galera_new_cluster)
+  hosts: node1
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Stop MariaDB cleanly on bootstrap node
+      ansible.builtin.shell: |
+        systemctl stop mariadb || true
+        systemctl stop mysql || true
+        pkill -9 mysqld || true
+        sleep 2
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Bootstrap with galera_new_cluster
+      ansible.builtin.command: galera_new_cluster
+      register: bootstrap_out
+
+    - name: Wait until node1 is Synced as Primary
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        for i in $(seq 1 60); do
+          size=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_cluster_size';" | awk '{print $2}')
+          state=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_local_state_comment';" | awk '{print $2}')
+          status=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_cluster_status';" | awk '{print $2}')
+          echo "try=$i size=$size state=$state status=$status"
+          if [ "$state" = "Synced" ] && [ "$status" = "Primary" ]; then
+            echo "BOOTSTRAP_OK"
+            exit 0
+          fi
+          sleep 2
+        done
+        exit 1
+      args:
+        executable: /bin/bash
+      register: boot
+      changed_when: "'BOOTSTRAP_OK' in boot.stdout"
+
+    - name: Bootstrap result
+      ansible.builtin.debug:
+        msg: "{{ boot.stdout_lines[-4:] }}"
+
+- name: Rejoin node2 and node3
+  hosts: node2,node3
+  gather_facts: false
+  become: false
+  serial: 1
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Ensure donor accepts Galera port
+      ansible.builtin.wait_for:
+        host: "{{ hostvars['node1'].galera_node_ip }}"
+        port: 4567
+        timeout: 60
+      delegate_to: "{{ inventory_hostname }}"
+
+    - name: Start MariaDB (join cluster)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        systemctl reset-failed mariadb || true
+        systemctl start mariadb
+        systemctl is-active mariadb
+      args:
+        executable: /bin/bash
+      register: join_start
+      changed_when: true
+
+    - name: Wait until Synced and cluster size=3
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        for i in $(seq 1 90); do
+          size=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_cluster_size';" | awk '{print $2}')
+          state=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_local_state_comment';" | awk '{print $2}')
+          echo "try=$i size=$size state=$state"
+          if [ "$size" = "3" ] && [ "$state" = "Synced" ]; then
+            echo "JOIN_OK"
+            exit 0
+          fi
+          sleep 2
+        done
+        "$CLI" -e "SHOW STATUS LIKE 'wsrep_%';" || true
+        exit 1
+      args:
+        executable: /bin/bash
+      register: join
+      changed_when: "'JOIN_OK' in join.stdout"
+
+    - name: Join result
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} {{ join.stdout_lines[-3:] }}"
+
+- name: Verify cluster size=3 from node1
+  hosts: node1
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Assert cluster size=3 Primary Synced
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        size=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_cluster_size';" | awk '{print $2}')
+        state=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_local_state_comment';" | awk '{print $2}')
+        status=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_cluster_status';" | awk '{print $2}')
+        echo "size=$size state=$state status=$status"
+        [ "$size" = "3" ] && [ "$state" = "Synced" ] && [ "$status" = "Primary" ]
+      args:
+        executable: /bin/bash
+      changed_when: false

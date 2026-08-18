@@ -1,0 +1,235 @@
+---
+# Configure wsrep, bootstrap node1, join node2/node3, verify cluster size=3.
+# Lab SST default: rsync (see group_vars galera_sst_method).
+#
+#   ansible-playbook playbooks/04_configure_galera.yml
+
+- name: Configure and bootstrap Galera
+  hosts: galera
+  gather_facts: true
+  become: false
+  serial: 1
+  vars_files:
+    - ../group_vars/all.yml
+
+  tasks:
+    - name: Detect OS
+      ansible.builtin.import_tasks: ../tasks/detect_os.yml
+
+    - name: Ensure rsync present (SST)
+      ansible.builtin.apt:
+        name: rsync
+        state: present
+      when: galera_is_debian_family | bool
+
+    - name: Ensure rsync present (SST) dnf
+      ansible.builtin.dnf:
+        name: rsync
+        state: present
+      when: galera_is_rhel_family | bool
+
+    - name: Relax bind-address in default server cnf (Debian/Ubuntu)
+      ansible.builtin.replace:
+        path: "{{ item }}"
+        regexp: '^\s*bind-address\s*=\s*127\.0\.0\.1'
+        replace: 'bind-address = 0.0.0.0'
+      loop:
+        - /etc/mysql/mariadb.conf.d/50-server.cnf
+        - /etc/mysql/mysql.conf.d/mysqld.cnf
+        - /etc/my.cnf.d/server.cnf
+        - /etc/my.cnf
+      when: true
+      failed_when: false
+
+    - name: Locate libgalera (Enterprise or community)
+      ansible.builtin.shell: |
+        for p in \
+          /usr/lib/galera/libgalera_enterprise_smm.so \
+          /usr/lib64/galera/libgalera_enterprise_smm.so \
+          /usr/lib/galera/libgalera_smm.so \
+          /usr/lib64/galera/libgalera_smm.so \
+          /usr/lib/galera-4/libgalera_smm.so \
+          /usr/lib64/galera-4/libgalera_smm.so; do
+          [ -f "$p" ] && { echo "$p"; exit 0; }
+        done
+        find /usr/lib /usr/lib64 -name 'libgalera*.so' 2>/dev/null | head -1
+        exit 0
+      args:
+        executable: /bin/bash
+      register: galera_provider_find
+      changed_when: false
+
+    - name: Fail if provider missing
+      ansible.builtin.fail:
+        msg: "libgalera*.so not found - run 03_mariadb_enterprise_repo.yml first"
+      when: (galera_provider_find.stdout | trim | length) == 0
+
+    - name: Set paths
+      ansible.builtin.set_fact:
+        galera_wsrep_provider: "{{ galera_provider_find.stdout | trim }}"
+        galera_cnf_dest: "{{ galera_config_path_rhel if galera_is_rhel_family | bool else galera_config_path }}"
+
+    - name: Ensure config dir
+      ansible.builtin.file:
+        path: "{{ galera_cnf_dest | dirname }}"
+        state: directory
+        mode: "0755"
+
+    - name: Deploy wsrep config
+      ansible.builtin.template:
+        src: ../templates/wsrep.cnf.j2
+        dest: "{{ galera_cnf_dest }}"
+        mode: "0644"
+
+    - name: Stop MariaDB cleanly
+      ansible.builtin.shell: |
+        systemctl stop mariadb || true
+        systemctl stop mysql || true
+        # clear failed leftover if previous join crashed mid-SST
+        pkill -9 mysqld || true
+        sleep 2
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Bootstrap node1 (galera_new_cluster)
+      ansible.builtin.command: galera_new_cluster
+      when: galera_bootstrap | default(false) | bool
+      register: bootstrap_out
+
+    - name: Wait until node1 is Synced before any joiner
+      ansible.builtin.shell: |
+        mysql -Nse "SHOW STATUS LIKE 'wsrep_local_state_comment';" | awk '{print $2}'
+      register: bootstrap_state
+      until: bootstrap_state.stdout | trim == 'Synced'
+      retries: 36
+      delay: 5
+      changed_when: false
+      when: galera_bootstrap | default(false) | bool
+
+    - name: Ensure donor (node1) accepts Galera port from joiners
+      ansible.builtin.wait_for:
+        host: "{{ hostvars['node1'].galera_node_ip }}"
+        port: 4567
+        timeout: 60
+      when: not (galera_bootstrap | default(false) | bool)
+      delegate_to: "{{ inventory_hostname }}"
+
+    - name: Start MariaDB (join existing cluster)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        systemctl reset-failed mariadb || true
+        systemctl start mariadb
+        systemctl is-active mariadb
+      args:
+        executable: /bin/bash
+      when: not (galera_bootstrap | default(false) | bool)
+      register: join_start
+      failed_when: false
+      changed_when: true
+
+    - name: Show journal on join failure
+      ansible.builtin.shell: |
+        echo "=== systemctl status ==="
+        systemctl status mariadb --no-pager -l || true
+        echo "=== journalctl ==="
+        journalctl -u mariadb -n 100 --no-pager || true
+        echo "=== error.log ==="
+        tail -n 100 /var/log/mysql/error.log 2>/dev/null || \
+          tail -n 100 /var/lib/mysql/*.err 2>/dev/null || true
+      args:
+        executable: /bin/bash
+      register: join_logs
+      when:
+        - not (galera_bootstrap | default(false) | bool)
+        - join_start.rc | default(0) != 0
+      changed_when: false
+
+    - name: Fail join with logs if start failed
+      ansible.builtin.fail:
+        msg: |
+          mariadb failed to start/join on {{ inventory_hostname }}.
+          {{ join_logs.stdout | default(join_start.stderr | default('')) }}
+      when:
+        - not (galera_bootstrap | default(false) | bool)
+        - join_start.rc | default(0) != 0
+
+    - name: Wait for Synced
+      ansible.builtin.shell: |
+        mysql -Nse "SHOW STATUS LIKE 'wsrep_local_state_comment';" | awk '{print $2}'
+      register: wsrep_state
+      until: wsrep_state.stdout | trim == 'Synced'
+      retries: 48
+      delay: 5
+      changed_when: false
+
+    - name: Cluster size
+      ansible.builtin.shell: |
+        mysql -Nse "SHOW STATUS LIKE 'wsrep_cluster_size';" | awk '{print $2}'
+      register: wsrep_size
+      changed_when: false
+
+    - name: Status
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} state={{ wsrep_state.stdout }} size={{ wsrep_size.stdout }} sst={{ galera_sst_method }}"
+
+- name: Verify cluster and set MariaDB root password (from node1)
+  hosts: node1
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Assert size >= 3
+      ansible.builtin.shell: |
+        mysql -Nse "SHOW STATUS LIKE 'wsrep_cluster_size';" | awk '{print $2}'
+      register: final_size
+      changed_when: false
+      failed_when: (final_size.stdout | trim | int) < 3
+
+    - name: Cluster OK
+      ansible.builtin.debug:
+        msg: "Galera cluster size={{ final_size.stdout }}"
+
+    # Set on node1 only; mysql.user is replicated by Galera to all nodes.
+    - name: Set MariaDB root password (replicates cluster-wide)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        mysql <<'SQL'
+        SET @@SESSION.wsrep_on = ON;
+        ALTER USER 'root'@'localhost' IDENTIFIED BY '{{ mariadb_root_password }}';
+        {% if not (mariadb_root_keep_socket_auth | bool) %}
+        -- force password auth only (comment out to keep socket)
+        {% endif %}
+        FLUSH PRIVILEGES;
+        SQL
+        echo "ROOT_PWD_SET"
+      args:
+        executable: /bin/bash
+      register: set_root_pwd
+      changed_when: "'ROOT_PWD_SET' in set_root_pwd.stdout"
+      no_log: true
+
+    - name: Write root client credentials on all nodes (/root/.my.cnf)
+      ansible.builtin.copy:
+        dest: /root/.my.cnf
+        content: |
+          [client]
+          user=root
+          password={{ mariadb_root_password }}
+        mode: "0600"
+        owner: root
+        group: root
+      delegate_to: "{{ item }}"
+      loop: "{{ groups['galera'] }}"
+      no_log: true
+
+    - name: Verify login with new root password
+      ansible.builtin.command: mysql -uroot -p{{ mariadb_root_password }} -e "SELECT CURRENT_USER();"
+      register: root_login_check
+      changed_when: false
+      no_log: true
+
+    - name: Root password OK
+      ansible.builtin.debug:
+        msg: "root password set and verified; replicated to {{ groups['galera'] | join(', ') }}"

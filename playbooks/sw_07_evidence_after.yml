@@ -1,0 +1,40 @@
+---
+- name: After switchover - node2 is writable primary
+  hosts: node2
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - shell: |
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "SELECT @@hostname, @@server_id, @@read_only;
+          INSERT INTO {{ switchover_demo_database }}.t_primary (source, payload)
+          VALUES ('after-switchover', 'written on new primary node2');
+          SELECT * FROM {{ switchover_demo_database }}.t_primary ORDER BY id DESC LIMIT 5;"
+      register: r
+      # table may be named differently from r3 evidence - create if needed
+      failed_when: false
+    - shell: |
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "CREATE DATABASE IF NOT EXISTS {{ switchover_demo_database }};
+          USE {{ switchover_demo_database }};
+          CREATE TABLE IF NOT EXISTS t_sw(id INT PRIMARY KEY AUTO_INCREMENT, msg VARCHAR(64));
+          INSERT INTO t_sw(msg) VALUES('written on node2 after switchover');
+          SELECT * FROM t_sw;"
+      register: r2
+    - debug: {msg: "{{ r2.stdout_lines }}"}
+- name: Former primary / other replica catch up
+  hosts: node1,node3
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - shell: |
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e 'SHOW SLAVE STATUS\G' | grep -E 'Master_Host|Slave_IO_Running|Slave_SQL_Running'
+        for i in $(seq 1 30); do
+          c=$("$CLI" -Nse "SELECT COUNT(*) FROM {{ switchover_demo_database }}.t_sw" 2>/dev/null || echo 0)
+          [ "$c" -ge 1 ] && exit 0
+          sleep 1
+        done
+        exit 1

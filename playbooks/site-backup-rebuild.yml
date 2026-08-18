@@ -1,0 +1,8 @@
+---
+- import_playbook: 01_clone_vms.yml
+- import_playbook: 02_set_static_ip.yml
+- import_playbook: bak_03_install.yml
+- import_playbook: bak_04_configure.yml
+- import_playbook: bak_05_backup_rebuild.yml
+- import_playbook: bak_06_evidence.yml
+- import_playbook: bak_07_howto.yml

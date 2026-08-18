@@ -1,0 +1,128 @@
+---
+# Upgrade MaxScale package to upgrade_target_maxscale_version.
+# Expects: detect_os; packages.yml + all.yml; uses same enterprise/community logic as install.
+
+- name: Require MaxScale upgrade target
+  ansible.builtin.assert:
+    that:
+      - upgrade_target_maxscale_version is defined
+      - upgrade_target_maxscale_version | length > 0
+    fail_msg: "Set upgrade_target_maxscale_version (e.g. 25.01)"
+
+- name: Select MaxScale packages
+  ansible.builtin.set_fact:
+    mx_prereq: "{{ maxscale_packages_map[galera_os_family].prereq }}"
+    mx_pkgs: "{{ maxscale_packages_map[galera_os_family].server }}"
+    mx_use_enterprise: "{{ maxscale_repo in ['auto', 'enterprise'] }}"
+    mx_allow_community_fallback: "{{ maxscale_repo in ['auto', 'community'] }}"
+
+- name: Store customer token
+  ansible.builtin.copy:
+    dest: /root/.mariadb_enterprise_token
+    content: "{{ mariadb_enterprise_token }}\n"
+    mode: "0600"
+  when: mx_use_enterprise | bool
+
+- name: Download mariadb_es_repo_setup
+  ansible.builtin.get_url:
+    url: "{{ mariadb_es_repo_setup_url }}"
+    dest: /root/mariadb_es_repo_setup
+    mode: "0755"
+  when: mx_use_enterprise | bool
+
+- name: Try Enterprise MaxScale repo at target version
+  ansible.builtin.shell: |
+    set -euo pipefail
+    TOKEN=$(cat /root/.mariadb_enterprise_token)
+    /root/mariadb_es_repo_setup --token="${TOKEN}" --apply \
+      --skip-server --skip-enterprise-tools \
+      --mariadb-maxscale-version={{ upgrade_target_maxscale_version }}
+  args:
+    executable: /bin/bash
+  register: mx_ent_repo
+  failed_when: false
+  changed_when: mx_ent_repo.rc == 0 and "'already' not in (mx_ent_repo.stdout | default('') | lower)"
+  when: mx_use_enterprise | bool
+
+- name: Detect Enterprise MaxScale repo result
+  ansible.builtin.set_fact:
+    mx_enterprise_ok: "{{ (mx_use_enterprise | bool) and ((mx_ent_repo.rc | default(1)) == 0) }}"
+
+- name: Fail if enterprise-only and repo failed
+  ansible.builtin.fail:
+    msg: >-
+      Enterprise MaxScale repo failed for version {{ upgrade_target_maxscale_version }}.
+      Accept T&C or set maxscale_repo=auto|community.
+      stderr: {{ mx_ent_repo.stderr | default('') }}
+  when:
+    - maxscale_repo == 'enterprise'
+    - not (mx_enterprise_ok | bool)
+
+- name: Download community mariadb_repo_setup (MaxScale upgrade fallback)
+  ansible.builtin.get_url:
+    url: "{{ mariadb_community_repo_setup_url }}"
+    dest: /root/mariadb_repo_setup
+    mode: "0755"
+  when:
+    - mx_allow_community_fallback | bool
+    - (maxscale_repo == 'community') or (not (mx_enterprise_ok | bool))
+
+- name: Apply Community MaxScale repo at target version
+  ansible.builtin.shell: |
+    set -euo pipefail
+    /root/mariadb_repo_setup \
+      --skip-server \
+      --skip-tools \
+      --mariadb-maxscale-version={{ upgrade_target_maxscale_version }}
+  args:
+    executable: /bin/bash
+  register: mx_com_repo
+  when:
+    - mx_allow_community_fallback | bool
+    - (maxscale_repo == 'community') or (not (mx_enterprise_ok | bool))
+  changed_when: "'already' not in (mx_com_repo.stdout | default('') | lower)"
+
+- name: Record maxscale --version before
+  ansible.builtin.shell: maxscale --version 2>/dev/null | head -1 || echo unknown
+  args:
+    executable: /bin/bash
+  register: mx_ver_before
+  changed_when: false
+  failed_when: false
+
+- name: Upgrade MaxScale package (apt)
+  ansible.builtin.apt:
+    name: "{{ mx_pkgs }}"
+    state: latest
+    update_cache: true
+  when: galera_is_debian_family | bool
+
+- name: Upgrade MaxScale package (dnf)
+  ansible.builtin.dnf:
+    name: "{{ mx_pkgs }}"
+    state: latest
+  when: galera_is_rhel_family | bool
+
+- name: Restart MaxScale after upgrade
+  ansible.builtin.service:
+    name: maxscale
+    state: restarted
+    enabled: true
+
+- name: Wait for MaxScale RW listener
+  ansible.builtin.wait_for:
+    port: "{{ maxscale_rw_port }}"
+    host: 127.0.0.1
+    delay: 2
+    timeout: 90
+
+- name: Record maxscale --version after
+  ansible.builtin.shell: maxscale --version 2>/dev/null | head -1 || true
+  args:
+    executable: /bin/bash
+  register: mx_ver_after
+  changed_when: false
+
+- name: Show MaxScale version delta
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }}: {{ mx_ver_before.stdout | default('?') | trim }} → {{ mx_ver_after.stdout | trim }}"

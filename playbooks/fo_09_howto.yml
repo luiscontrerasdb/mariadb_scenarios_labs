@@ -1,0 +1,17 @@
+---
+- name: How to validate MaxScale failover lab
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Print cheat sheet
+      ansible.builtin.debug:
+        msg:
+          - "LAB READY - MaxScale auto-failover (support drill)"
+          - "Topology: node1=MaxScale, node2=old primary (stopped), node3=promoted"
+          - "On node1: maxctrl list servers   # node3 should be Write/Primary"
+          - "On node1: mysql -h127.0.0.1 -P{{ maxscale_rw_port }} -u{{ maxscale_client_user }} -p'{{ maxscale_client_password }}' --protocol=TCP -e 'SELECT * FROM {{ failover_demo_database }}.t;'"
+          - "Optional recover old primary: start mariadb on node2; auto_rejoin may reattach it as replica"

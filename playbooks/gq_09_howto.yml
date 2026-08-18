@@ -1,0 +1,19 @@
+---
+- name: How to validate Galera quorum recovery lab
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Print cheat sheet
+      ansible.builtin.debug:
+        msg:
+          - "LAB READY - Galera quorum loss and bootstrap recovery (support drill)"
+          - "Topology: node1-3 Galera; drill stops node2+node3 then bootstraps node1"
+          - "On node1/2/3: SHOW STATUS LIKE 'wsrep_cluster_size';  # expect 3"
+          - "On node1/2/3: SHOW STATUS LIKE 'wsrep_local_state_comment';  # Synced"
+          - "On node1/2/3: SHOW STATUS LIKE 'wsrep_cluster_status';  # Primary"
+          - "Demo DB: {{ quorum_demo_database }}.t (CRUD after recovery)"
+          - "Manual bootstrap fallback: stop all nodes, galera_new_cluster on node1, start node2/3"

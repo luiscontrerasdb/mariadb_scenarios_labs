@@ -1,0 +1,22 @@
+---
+# =============================================================================
+# EDIT THIS FILE if you run Ansible from a laptop (not on Proxmox itself).
+# ansible_host / ansible_user / ansible_password must match
+# proxmox_ssh_* in group_vars/all.yml
+# =============================================================================
+#
+# Proxmox host - when Ansible runs from a REMOTE control node
+# (macOS laptop, Linux PC, jump host, …)
+# Connection: SSH to the hypervisor (qm commands over SSH).
+
+all:
+  children:
+    proxmox:
+      hosts:
+        pve:
+          ansible_host: 192.168.8.200
+          ansible_user: root
+          ansible_password: laboratorio
+          ansible_ssh_pass: laboratorio
+          ansible_connection: ssh
+          ansible_python_interpreter: auto_silent

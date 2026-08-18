@@ -1,0 +1,42 @@
+---
+# =============================================================================
+# site-maxscale-failover.yml (P) - MaxScale auto-failover drill
+# =============================================================================
+# Self-contained FROM scratch. Do NOT run site-maxscale.yml first.
+#
+# Topology (same as B):
+#   node1 = MaxScale (auto_failover=true)
+#   node2 = MariaDB primary
+#   node3 = MariaDB replica
+#
+# Drill: seed via MaxScale → stop primary → wait monitor promote → CRUD again
+#
+#   ansible-playbook playbooks/site-maxscale-failover.yml
+# =============================================================================
+
+- name: "1/9 Clone VMs"
+  ansible.builtin.import_playbook: 01_clone_vms.yml
+
+- name: "2/9 Static IPs"
+  ansible.builtin.import_playbook: 02_set_static_ip.yml
+
+- name: "3/9 Install MariaDB + MaxScale"
+  ansible.builtin.import_playbook: ms_03_install_mariadb_repl.yml
+
+- name: "4/9 Configure replication + MaxScale users"
+  ansible.builtin.import_playbook: ms_04_configure_replication.yml
+
+- name: "5/9 Configure MaxScale (auto_failover already in template)"
+  ansible.builtin.import_playbook: ms_05_configure_maxscale.yml
+
+- name: "6/9 Seed data via MaxScale RW"
+  ansible.builtin.import_playbook: fo_06_seed.yml
+
+- name: "7/9 Crash primary + wait MaxScale failover"
+  ansible.builtin.import_playbook: fo_07_failover.yml
+
+- name: "8/9 Evidence after failover"
+  ansible.builtin.import_playbook: fo_08_evidence.yml
+
+- name: "9/9 How to validate"
+  ansible.builtin.import_playbook: fo_09_howto.yml

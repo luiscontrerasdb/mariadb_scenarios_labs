@@ -1,0 +1,41 @@
+---
+# =============================================================================
+# site-upgrade-mariadb.yml - Ansible rolling upgrade of MariaDB Server (async)
+# =============================================================================
+# Self-contained FROM → TO (no prior site required).
+# Do NOT run site-replication-3-nodes.yml first - this playbook installs FROM itself.
+#
+# Fully Ansible-driven:
+#   1) Deploy async topology on MES FROM series
+#   2) Rolling upgrade replicas → primary to TO series
+#   3) Evidence + howto
+#
+# Defaults (group_vars/all.yml):
+#   UPGRADE_MARIADB_FROM=10.6   UPGRADE_MARIADB_TO=11.4
+#
+#   ./run_site_upgrade_mariadb.sh
+#   UPGRADE_MARIADB_FROM=11.4 UPGRADE_MARIADB_TO=11.8 ./run_site_upgrade_mariadb.sh
+# =============================================================================
+
+- name: "1/7 Clone VMs"
+  ansible.builtin.import_playbook: 01_clone_vms.yml
+
+- name: "2/7 Static IPs"
+  ansible.builtin.import_playbook: 02_set_static_ip.yml
+
+- name: "3/7 Install MariaDB FROM series on repl3 nodes"
+  ansible.builtin.import_playbook: r3_03_install_mariadb.yml
+  vars:
+    mariadb_server_version: "{{ upgrade_mariadb_from_version }}"
+
+- name: "4/7 Configure GTID async replication"
+  ansible.builtin.import_playbook: r3_04_configure_replication.yml
+
+- name: "5/7 Baseline evidence (pre-upgrade)"
+  ansible.builtin.import_playbook: r3_05_evidence_crud.yml
+
+- name: "6/7 Rolling upgrade MariaDB TO series (Ansible)"
+  ansible.builtin.import_playbook: upg_mdb_04_rolling.yml
+
+- name: "7/7 How to validate"
+  ansible.builtin.import_playbook: upg_mdb_05_howto.yml

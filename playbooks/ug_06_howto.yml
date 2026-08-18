@@ -1,0 +1,14 @@
+---
+- name: How to validate users and grants lab
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - debug:
+        msg:
+          - "LAB READY - least-privilege MariaDB users (app_ro, app_rw, zbx_monitor-style)"
+          - "On node1: SHOW GRANTS FOR '{{ users_grants_app_ro }}'@'%';"
+          - "On node1: app_ro can SELECT {{ users_grants_demo_database }}.t but not INSERT"
+          - "On node1: app_rw can INSERT into {{ users_grants_demo_database }}.t"

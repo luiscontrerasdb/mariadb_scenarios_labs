@@ -1,0 +1,19 @@
+---
+- name: How to validate Galera IST lab
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Print cheat sheet
+      ansible.builtin.debug:
+        msg:
+          - "LAB READY - Galera IST rejoin drill (support scenario)"
+          - "Topology: node1-3 Galera; node3 stopped without wiping datadir"
+          - "On node1/2/3: SHOW STATUS LIKE 'wsrep_cluster_size';  # expect 3"
+          - "On node1/2/3: SHOW STATUS LIKE 'wsrep_local_state_comment';  # Synced"
+          - "On node3 error log: grep -Ei 'Incremental State Transfer|IST' /var/log/mysql/error.log"
+          - "Demo DB: {{ ist_demo_database }}.t (expect 5 rows on all nodes)"
+          - "Compare with SST lab (Q): wiping datadir forces full SST instead of IST"

@@ -1,0 +1,66 @@
+---
+# Final how-to: validate MaxScale + primary/replica lab.
+# Printed after evidence succeeds.
+#
+#   ansible-playbook playbooks/ms_07_howto_validate.yml
+
+- name: "How to validate (cheat sheet)"
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  vars:
+    mx_ip: "{{ hostvars['node1'].ansible_host | default('192.168.8.151') }}"
+    pri_ip: "{{ hostvars['node2'].ansible_host | default('192.168.8.152') }}"
+    rep_ip: "{{ hostvars['node3'].ansible_host | default('192.168.8.153') }}"
+  tasks:
+    - name: Print validation guide
+      ansible.builtin.debug:
+        msg:
+          - "================================================================"
+          - " LAB READY - MaxScale + primary/replica"
+          - "================================================================"
+          - " Topology:"
+          - "   node1 {{ mx_ip }}  → MaxScale  (RW :{{ maxscale_rw_port }}, RO :{{ maxscale_ro_port }}, admin :8989)"
+          - "   node2 {{ pri_ip }}  → MariaDB PRIMARY"
+          - "   node3 {{ rep_ip }}  → MariaDB REPLICA"
+          - ""
+          - " 1) MaxScale sees primary/write + replica/read"
+          - "    ssh root@{{ mx_ip }}"
+          - "    maxctrl list servers"
+          - "    maxctrl list services"
+          - "    # Expect (current): primary=Write/Primary  replica=Read/Replica"
+          - "    # Older MaxScale releases may show Master/Slave instead."
+          - ""
+          - " 2) Write via MaxScale RW (goes to primary)"
+          - "    mysql -h{{ mx_ip }} -P{{ maxscale_rw_port }} -u{{ maxscale_client_user }} -p'{{ maxscale_client_password }}' \\"
+          - "      -e \"CREATE DATABASE IF NOT EXISTS check_lab; USE check_lab; CREATE TABLE IF NOT EXISTS t(id INT PRIMARY KEY AUTO_INCREMENT, msg VARCHAR(64)); INSERT INTO t(msg) VALUES('hello from maxscale'); SELECT * FROM t;\""
+          - ""
+          - " 3) Read via MaxScale RO (prefers replica)"
+          - "    mysql -h{{ mx_ip }} -P{{ maxscale_ro_port }} -u{{ maxscale_client_user }} -p'{{ maxscale_client_password }}' \\"
+          - "      -e \"SELECT * FROM check_lab.t;\""
+          - ""
+          - " 4) Confirm async replication on replica"
+          - "    ssh root@{{ rep_ip }}"
+          - "    mysql -e \"SHOW SLAVE STATUS\\G\" | egrep 'Master_Host|Slave_IO_Running|Slave_SQL_Running|Seconds_Behind|Using_Gtid'"
+          - "    mysql -e \"SELECT * FROM check_lab.t;\""
+          - "    # Expect: Slave_IO_Running=Yes  Slave_SQL_Running=Yes"
+          - ""
+          - " 5) Confirm row on primary"
+          - "    ssh root@{{ pri_ip }}"
+          - "    mysql -e \"SELECT @@hostname, @@server_id; SELECT * FROM check_lab.t;\""
+          - ""
+          - " Credentials (lab defaults - see group_vars/all.yml):"
+          - "   MariaDB root : {{ mariadb_root_password }}"
+          - "   MaxScale app : {{ maxscale_client_user }} / {{ maxscale_client_password }}"
+          - "   MaxScale mon : {{ maxscale_monitor_user }} / {{ maxscale_monitor_password }}"
+          - "   Repl user    : {{ repl_user }} / {{ repl_password }}"
+          - ""
+          - " Re-run evidence only:"
+          - "   ansible-playbook playbooks/ms_06_maxscale_evidence_crud.yml"
+          - ""
+          - " Note: re-running site-maxscale without deleting VMs is OK - ms_04"
+          - " does RESET MASTER on primary+replica to avoid GTID errno 1950."
+          - "================================================================"

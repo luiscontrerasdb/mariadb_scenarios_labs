@@ -1,0 +1,57 @@
+---
+# Prove app path still works via MaxScale after failover
+
+- name: CRUD via MaxScale after failover
+  hosts: maxscale
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: INSERT after failover
+      ansible.builtin.shell: |
+        set -euo pipefail
+        mysql -h127.0.0.1 -P{{ maxscale_rw_port }} \
+          -u{{ maxscale_client_user }} -p'{{ maxscale_client_password }}' \
+          --protocol=TCP --abort-source-on-error -e "
+          INSERT INTO {{ failover_demo_database }}.t(msg) VALUES('after-failover');
+          SELECT id, msg FROM {{ failover_demo_database }}.t ORDER BY id;"
+      args:
+        executable: /bin/bash
+      register: post
+      retries: 10
+      delay: 3
+      until: post.rc == 0
+
+    - name: Assert both before and after rows exist
+      ansible.builtin.assert:
+        that:
+          - "'before-failover' in post.stdout"
+          - "'after-failover' in post.stdout"
+        fail_msg: "Post-failover data missing: {{ post.stdout }}"
+
+    - name: Show post-failover rows
+      ansible.builtin.debug:
+        msg: "{{ post.stdout_lines }}"
+
+- name: Confirm new primary locally (node3)
+  hosts: mariadb_replica
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Read rows on promoted node
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "SELECT @@read_only, @@server_id;
+          SELECT id, msg FROM {{ failover_demo_database }}.t ORDER BY id;"
+      args:
+        executable: /bin/bash
+      register: local
+      changed_when: false
+
+    - name: Show local primary evidence
+      ansible.builtin.debug:
+        msg: "{{ local.stdout_lines }}"

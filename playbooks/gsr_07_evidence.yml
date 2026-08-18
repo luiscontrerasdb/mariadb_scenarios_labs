@@ -1,0 +1,54 @@
+---
+- name: Evidence after SST - cluster healthy + demo data present
+  hosts: galera
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Assert Synced size=3
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        size=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_cluster_size';" | awk '{print $2}')
+        state=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_local_state_comment';" | awk '{print $2}')
+        echo "{{ inventory_hostname }} size=$size state=$state"
+        [ "$size" = "3" ] && [ "$state" = "Synced" ]
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+    - name: Write post-SST marker on node1
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "
+          CREATE DATABASE IF NOT EXISTS {{ sst_demo_database }};
+          CREATE TABLE IF NOT EXISTS {{ sst_demo_database }}.t(
+            id INT PRIMARY KEY AUTO_INCREMENT, msg VARCHAR(64));
+          INSERT INTO {{ sst_demo_database }}.t(msg) VALUES('after-sst-{{ inventory_hostname }}');"
+      args:
+        executable: /bin/bash
+      when: inventory_hostname == 'node1'
+
+- name: Row visible on all members after SST
+  hosts: galera
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Wait for demo row
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        for i in $(seq 1 30); do
+          c=$("$CLI" -Nse "SELECT COUNT(*) FROM {{ sst_demo_database }}.t" 2>/dev/null || echo 0)
+          echo "try=$i count=$c"
+          [ "$c" -ge 1 ] && exit 0
+          sleep 1
+        done
+        exit 1
+      args:
+        executable: /bin/bash
+      changed_when: false

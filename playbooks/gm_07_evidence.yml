@@ -1,0 +1,70 @@
+---
+# CRUD through MaxScale → Galera; verify row on all Galera nodes
+
+- name: CRUD via MaxScale to Galera
+  hosts: maxscale_galera
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+
+  tasks:
+    - name: Write via MaxScale RW port
+      ansible.builtin.shell: |
+        set -euo pipefail
+        mysql -h127.0.0.1 -P{{ maxscale_rw_port }} -u{{ maxscale_client_user }} -p'{{ maxscale_client_password }}' \
+          --protocol=TCP --abort-source-on-error <<SQL
+        CREATE DATABASE IF NOT EXISTS {{ galera_maxscale_demo_database }};
+        CREATE TABLE IF NOT EXISTS {{ galera_maxscale_demo_database }}.t (
+          id INT PRIMARY KEY AUTO_INCREMENT,
+          msg VARCHAR(64),
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        INSERT INTO {{ galera_maxscale_demo_database }}.t(msg) VALUES('via maxscale-galera');
+        SQL
+      args:
+        executable: /bin/bash
+      no_log: true
+      register: crud
+
+    - name: Count rows via MaxScale
+      ansible.builtin.shell: |
+        set -euo pipefail
+        mysql -h127.0.0.1 -P{{ maxscale_rw_port }} -u{{ maxscale_client_user }} -p'{{ maxscale_client_password }}' \
+          -Nse "SELECT COUNT(*) FROM {{ galera_maxscale_demo_database }}.t;"
+      args:
+        executable: /bin/bash
+      no_log: true
+      register: cnt
+
+    - name: Evidence via MaxScale
+      ansible.builtin.debug:
+        msg: "Rows via MaxScale: {{ cnt.stdout | trim }}"
+
+- name: Row visible on all Galera nodes
+  hosts: galera
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+
+  tasks:
+    - name: Wait for demo row
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        for i in $(seq 1 20); do
+          c=$("$CLI" -Nse "SELECT COUNT(*) FROM {{ galera_maxscale_demo_database }}.t" 2>/dev/null || echo 0)
+          [ "$c" -ge 1 ] && { echo "ok count=$c on {{ inventory_hostname }}"; exit 0; }
+          sleep 1
+        done
+        echo "missing demo data on {{ inventory_hostname }}"
+        exit 1
+      args:
+        executable: /bin/bash
+      register: gcnt
+      changed_when: false
+
+    - name: Galera node evidence
+      ansible.builtin.debug:
+        msg: "{{ gcnt.stdout }}"

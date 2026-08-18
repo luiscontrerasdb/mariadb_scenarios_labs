@@ -1,0 +1,10 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  tasks:
+    - debug:
+        msg:
+          - "LAB READY - cascade node1 → node2 → node3"
+          - "node2 Master_Host=node1; node3 Master_Host=node2"

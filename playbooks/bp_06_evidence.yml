@@ -1,0 +1,20 @@
+---
+- name: Assert rows 1-5 present after physical backup PITR
+  hosts: bp_primary
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        c=$("$CLI" -Nse "SELECT COUNT(*) FROM {{ backup_pitr_demo_database }}.t;")
+        echo "count=$c"
+        [ "$c" -ge 5 ]
+        "$CLI" -Nse "SELECT msg FROM {{ backup_pitr_demo_database }}.t ORDER BY id;" | grep -q 'row-5'
+        "$CLI" -Nse "SELECT msg FROM {{ backup_pitr_demo_database }}.t ORDER BY id;" | grep -q 'row-4'
+        echo OK
+      args: {executable: /bin/bash}
+      register: ev
+      changed_when: false
+    - debug: {msg: "{{ ev.stdout_lines }}"}

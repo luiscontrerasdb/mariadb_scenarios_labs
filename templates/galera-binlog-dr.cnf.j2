@@ -1,0 +1,8 @@
+# Enable binary logging on Galera members so an async DR replica can follow
+[mysqld]
+log_bin = mysql-bin
+binlog_format = ROW
+log_slave_updates = ON
+gtid_strict_mode = ON
+server-id = {{ mariadb_server_id }}
+expire_logs_days = 7

@@ -1,0 +1,58 @@
+---
+- name: Enable binlog on Galera members (for async DR)
+  hosts: galera
+  gather_facts: true
+  become: false
+  serial: 1
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - import_tasks: ../tasks/detect_os.yml
+    - set_fact:
+        binlog_cnf: "{{ '/etc/my.cnf.d/99-galera-binlog-dr.cnf' if galera_is_rhel_family | bool else '/etc/mysql/mariadb.conf.d/99-galera-binlog-dr.cnf' }}"
+    - template:
+        src: ../templates/galera-binlog-dr.cnf.j2
+        dest: "{{ binlog_cnf }}"
+        mode: "0644"
+    - service: {name: mariadb, state: restarted}
+    - wait_for: {port: 3306, host: 127.0.0.1, delay: 3, timeout: 90}
+    - shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        for i in $(seq 1 60); do
+          size=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_cluster_size';" | awk '{print $2}')
+          state=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_local_state_comment';" | awk '{print $2}')
+          echo "try=$i size=$size state=$state"
+          [ "$size" = "3" ] && [ "$state" = "Synced" ] && exit 0
+          sleep 2
+        done
+        exit 1
+      args: {executable: /bin/bash}
+
+- name: Create replication user on Galera (node1)
+  hosts: node1
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" <<SQL
+        CREATE USER IF NOT EXISTS '{{ repl_user }}'@'%' IDENTIFIED BY '{{ repl_password }}';
+        GRANT REPLICATION SLAVE ON *.* TO '{{ repl_user }}'@'%';
+        FLUSH PRIVILEGES;
+        SQL
+      args: {executable: /bin/bash}
+      no_log: true
+
+- name: Install MariaDB Server on DR node (node4, no Galera)
+  hosts: gad_dr
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+    - ../vars/packages.yml
+  tasks:
+    - assert: {that: mariadb_enterprise_token | length > 0}
+    - import_tasks: ../tasks/detect_os.yml
+    - import_tasks: ../tasks/install_mariadb_server.yml

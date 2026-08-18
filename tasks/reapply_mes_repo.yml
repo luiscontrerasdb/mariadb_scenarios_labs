@@ -1,0 +1,34 @@
+---
+# Re-point MariaDB Enterprise repos to upgrade_target_mariadb_version.
+# Expects: detect_os done; packages.yml + all.yml loaded; token present.
+# Sets: upgrade_target_mariadb_version (required)
+
+- name: Require upgrade target version
+  ansible.builtin.assert:
+    that:
+      - upgrade_target_mariadb_version is defined
+      - upgrade_target_mariadb_version | length > 0
+    fail_msg: "Set upgrade_target_mariadb_version (e.g. 11.4)"
+
+- name: Ensure customer token on disk
+  ansible.builtin.copy:
+    dest: /root/.mariadb_enterprise_token
+    content: "{{ mariadb_enterprise_token }}\n"
+    mode: "0600"
+
+- name: Download mariadb_es_repo_setup
+  ansible.builtin.get_url:
+    url: "{{ mariadb_es_repo_setup_url }}"
+    dest: /root/mariadb_es_repo_setup
+    mode: "0755"
+
+- name: Apply MES repos for target version (skip MaxScale)
+  ansible.builtin.shell: |
+    set -euo pipefail
+    TOKEN=$(cat /root/.mariadb_enterprise_token)
+    /root/mariadb_es_repo_setup --token="${TOKEN}" --apply --skip-maxscale \
+      --mariadb-server-version={{ upgrade_target_mariadb_version }}
+  args:
+    executable: /bin/bash
+  register: upg_repo
+  changed_when: "'already' not in (upg_repo.stdout | default('') | lower)"

@@ -1,0 +1,30 @@
+---
+# =============================================================================
+# site-backup-pitr.yml (W) - physical backup + point-in-time recovery
+# =============================================================================
+# Self-contained on node1:
+#   mariadb-backup base copy, binlog replay after accidental DROP TABLE
+#
+#   ansible-playbook playbooks/site-backup-pitr.yml
+# =============================================================================
+
+- name: "1/7 Clone VMs"
+  ansible.builtin.import_playbook: 01_clone_vms.yml
+
+- name: "2/7 Static IPs"
+  ansible.builtin.import_playbook: 02_set_static_ip.yml
+
+- name: "3/7 Install MariaDB + mariadb-backup on node1"
+  ansible.builtin.import_playbook: bp_03_install.yml
+
+- name: "4/7 Configure primary binlog"
+  ansible.builtin.import_playbook: bp_04_configure.yml
+
+- name: "5/7 Physical backup, DROP accident, restore + binlog replay"
+  ansible.builtin.import_playbook: bp_05_drill.yml
+
+- name: "6/7 Evidence"
+  ansible.builtin.import_playbook: bp_06_evidence.yml
+
+- name: "7/7 How to validate"
+  ansible.builtin.import_playbook: bp_07_howto.yml

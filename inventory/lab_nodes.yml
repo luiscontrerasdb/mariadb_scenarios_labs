@@ -1,0 +1,272 @@
+---
+# =============================================================================
+# EDIT THIS FILE: keep hostname / IP / VMID IN SYNC with vars/galera_vms.yml
+# Combined with either proxmox_remote.yml or proxmox_local.yml
+# Example values only — change ansible_host, galera_node_ip, galera_vmid,
+# galera_cluster_peers, and ansible_password to match YOUR lab.
+# =============================================================================
+#
+# Guest VMs (shared by all control-node modes)
+# Four VMs (201-204 by default). Run only one scenario at a time.
+# See README.md for the full option list.
+
+all:
+  children:
+    lab_nodes:
+      hosts:
+        node1:
+          ansible_host: 192.168.8.151
+          galera_node_ip: 192.168.8.151
+          galera_vmid: 201
+          galera_bootstrap: true
+          mariadb_server_id: 1
+        node2:
+          ansible_host: 192.168.8.152
+          galera_node_ip: 192.168.8.152
+          galera_vmid: 202
+          galera_bootstrap: false
+          mariadb_server_id: 2
+        node3:
+          ansible_host: 192.168.8.153
+          galera_node_ip: 192.168.8.153
+          galera_vmid: 203
+          galera_bootstrap: false
+          mariadb_server_id: 3
+        node4:
+          ansible_host: 192.168.8.154
+          galera_node_ip: 192.168.8.154
+          galera_vmid: 204
+          galera_bootstrap: false
+          mariadb_server_id: 4
+      vars:
+        ansible_user: root
+        # Dual auth: key first (.ssh/id_ed25519_lab), password fallback
+        # CHANGE ME: must match guest_password in group_vars/all.yml
+        ansible_password: laboratorio
+        ansible_ssh_pass: laboratorio
+        ansible_ssh_private_key_file: "{{ lookup('env', 'LAB_SSH_PRIVATE_KEY') | default((inventory_dir | dirname) ~ '/.ssh/id_ed25519_lab', true) }}"
+        # Default Galera peers = node1-3 only (node4 often MaxScale)
+        # CHANGE ME: must match the three Galera node IPs above
+        galera_cluster_peers: "192.168.8.151,192.168.8.152,192.168.8.153"
+
+    # --- Scenario A: Galera (node1-3 only; node4 unused) ---
+    galera:
+      hosts:
+        node1:
+        node2:
+        node3:
+
+    # --- Scenario B: MaxScale + 1 replica (legacy) ---
+    maxscale:
+      hosts:
+        node1:
+    mariadb_primary:
+      hosts:
+        node2:
+    mariadb_replica:
+      hosts:
+        node3:
+    mariadb_repl:
+      children:
+        mariadb_primary: {}
+        mariadb_replica: {}
+
+    # --- Scenario C: async 1 primary + 2 replicas ---
+    repl3_primary:
+      hosts:
+        node1:
+    repl3_replica:
+      hosts:
+        node2:
+        node3:
+    repl3_nodes:
+      children:
+        repl3_primary: {}
+        repl3_replica: {}
+
+    # --- Semi-sync: node1 primary, node2+3 replicas ---
+    ss_primary:
+      hosts:
+        node1:
+    ss_replica:
+      hosts:
+        node2:
+        node3:
+    ss_nodes:
+      children:
+        ss_primary: {}
+        ss_replica: {}
+
+    # --- Cascade: node1 → node2 → node3 ---
+    cas_primary:
+      hosts:
+        node1:
+    cas_mid:
+      hosts:
+        node2:
+    cas_leaf:
+      hosts:
+        node3:
+    cas_nodes:
+      children:
+        cas_primary: {}
+        cas_mid: {}
+        cas_leaf: {}
+
+    # --- Delayed replica: node1 primary, node2 hot, node3 delayed ---
+    del_primary:
+      hosts:
+        node1:
+    del_replica:
+      hosts:
+        node2:
+    del_delayed:
+      hosts:
+        node3:
+    del_nodes:
+      children:
+        del_primary: {}
+        del_replica: {}
+        del_delayed: {}
+
+    # --- Switchover lab (starts as node1 primary, node2+3 replicas) ---
+    sw_primary:
+      hosts:
+        node1:
+    sw_replica:
+      hosts:
+        node2:
+        node3:
+    sw_nodes:
+      children:
+        sw_primary: {}
+        sw_replica: {}
+
+    # --- Backup rebuild: node1 primary, node2 replica ---
+    bak_primary:
+      hosts:
+        node1:
+    bak_replica:
+      hosts:
+        node2:
+    bak_nodes:
+      children:
+        bak_primary: {}
+        bak_replica: {}
+
+    # --- Galera + MaxScale: Galera on 1-3, MaxScale on node4 ---
+    maxscale_galera:
+      hosts:
+        node4:
+
+    # --- MaxScale + primary + 2 replicas ---
+    mx2_maxscale:
+      hosts:
+        node1:
+    mx2_primary:
+      hosts:
+        node2:
+    mx2_replica:
+      hosts:
+        node3:
+        node4:
+    mx2_mariadb:
+      children:
+        mx2_primary: {}
+        mx2_replica: {}
+
+    # --- MaxScale readwritesplit focused lab (same layout as mx2) ---
+    rws_maxscale:
+      hosts:
+        node1:
+    rws_primary:
+      hosts:
+        node2:
+    rws_replica:
+      hosts:
+        node3:
+        node4:
+    rws_mariadb:
+      children:
+        rws_primary: {}
+        rws_replica: {}
+
+    # --- MaxScale schemarouter: 3 independent shards ---
+    shard_maxscale:
+      hosts:
+        node1:
+    shard_backend:
+      hosts:
+        node2:
+          shard_schema: customer_01
+        node3:
+          shard_schema: customer_02
+        node4:
+          shard_schema: customer_03
+
+    # --- P: MaxScale auto-failover (same hosts as site-maxscale) ---
+    # Uses groups: maxscale, mariadb_primary, mariadb_replica
+
+    # --- Q: Galera SST recovery ---
+    # Uses group: galera
+
+    # --- R: async replica repair (node1 primary, node2 replica; node3 unused) ---
+    rr_primary:
+      hosts:
+        node1:
+    rr_replica:
+      hosts:
+        node2:
+    rr_nodes:
+      children:
+        rr_primary: {}
+        rr_replica: {}
+
+    # --- S: point-in-time recovery (node1 primary; node2 unused) ---
+    pitr_primary:
+      hosts:
+        node1:
+    pitr_nodes:
+      hosts:
+        node1:
+
+    # --- W: physical backup + PITR (node1) ---
+    bp_primary:
+      hosts:
+        node1:
+    bp_nodes:
+      hosts:
+        node1:
+
+    # --- Y: replica rebuild from backup (node1 primary, node2 replica) ---
+    yrb_primary:
+      hosts:
+        node1:
+    yrb_replica:
+      hosts:
+        node2:
+    yrb_nodes:
+      children:
+        yrb_primary: {}
+        yrb_replica: {}
+
+    # --- Z: MariaDB TLS (node1) ---
+    tls_primary:
+      hosts:
+        node1:
+    tls_nodes:
+      hosts:
+        node1:
+
+    # --- USERS: least-privilege grants (node1) ---
+    ug_primary:
+      hosts:
+        node1:
+    ug_nodes:
+      hosts:
+        node1:
+
+    # --- T: Galera + async DR on node4 ---
+    gad_dr:
+      hosts:
+        node4:

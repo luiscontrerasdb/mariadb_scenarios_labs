@@ -1,0 +1,39 @@
+---
+# =============================================================================
+# site.yml - full Galera lab (multi-OS)
+# =============================================================================
+# Proxmox : 192.168.8.200  root / laboratorio
+# Guests  : root / laboratorio (password) + lab SSH key right after VMs accept SSH
+#           (01_clone_vms → ssh_deploy_keys; again at end of 02_set_static_ip)
+#           Key: .ssh/id_ed25519_lab  |  ssh -F .ssh/config node1
+#
+# Supported OS (checked in tasks/detect_os.yml):
+# - Debian 11, 12, 13                 (ifupdown; netplan if present)
+# - Ubuntu Server 22.04, 24.04, 26.04 (netplan)
+# - Red Hat Enterprise 8, 9, 10       (NetworkManager)
+# - AlmaLinux 8, 9, 10                (NetworkManager)
+#
+# Default clones (from template VMID 100):
+#   node1/201 → 192.168.8.151
+#   node2/202 → 192.168.8.152
+#   node3/203 → 192.168.8.153
+#
+# Logging:
+#   ./run_site.sh
+#   # or: ansible-playbook playbooks/site.yml 2>&1 | tee logs/ansible-galera-$(date +%Y%m%d-%H%M%S).log
+# =============================================================================
+
+- name: "1/5 Clone, start, force IP via guest-agent, wait SSH"
+  ansible.builtin.import_playbook: 01_clone_vms.yml
+
+- name: "2/5 Persist static IP (ifupdown / netplan / NetworkManager)"
+  ansible.builtin.import_playbook: 02_set_static_ip.yml
+
+- name: "3/5 MariaDB Enterprise repo + galera-enterprise-4"
+  ansible.builtin.import_playbook: 03_mariadb_enterprise_repo.yml
+
+- name: "4/5 Configure and bootstrap Galera + root password"
+  ansible.builtin.import_playbook: 04_configure_galera.yml
+
+- name: "5/5 Evidence (size=3 on all nodes) + demo DB/tables/CRUD"
+  ansible.builtin.import_playbook: 05_galera_evidence_crud.yml

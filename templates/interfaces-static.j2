@@ -1,0 +1,6 @@
+# Static IPv4 via ifupdown (Debian and similar)
+auto {{ galera_iface }}
+iface {{ galera_iface }} inet static
+    address {{ galera_node_ip }}/{{ galera_netmask_cidr }}
+    gateway {{ galera_gateway }}
+    dns-nameservers {{ galera_nameservers | join(' ') }}

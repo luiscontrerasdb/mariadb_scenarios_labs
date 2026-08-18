@@ -1,0 +1,11 @@
+# Replica (slave) - managed by Ansible
+[mysqld]
+server-id = {{ mariadb_server_id | default(mariadb_replica_server_id) }}
+bind-address = 0.0.0.0
+log_bin = mysql-bin
+binlog_format = ROW
+gtid_strict_mode = ON
+log_slave_updates = ON
+read_only = ON
+# Optional: relay logs
+relay_log = relay-bin

@@ -1,0 +1,82 @@
+---
+# Create MaxScale users on Galera (via node1) and deploy galeramon config on node4
+
+- name: Create MaxScale users on Galera (node1)
+  hosts: node1
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+
+  tasks:
+    - name: Grants for MaxScale monitor + client
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" <<SQL
+        CREATE USER IF NOT EXISTS '{{ maxscale_monitor_user }}'@'%' IDENTIFIED BY '{{ maxscale_monitor_password }}';
+        GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO '{{ maxscale_monitor_user }}'@'%';
+        GRANT BINLOG MONITOR ON *.* TO '{{ maxscale_monitor_user }}'@'%';
+        GRANT REPLICA MONITOR ON *.* TO '{{ maxscale_monitor_user }}'@'%';
+        GRANT SHOW DATABASES ON *.* TO '{{ maxscale_monitor_user }}'@'%';
+        GRANT SELECT ON mysql.* TO '{{ maxscale_monitor_user }}'@'%';
+        CREATE USER IF NOT EXISTS '{{ maxscale_client_user }}'@'%' IDENTIFIED BY '{{ maxscale_client_password }}';
+        GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, INDEX, ALTER,
+              CREATE TEMPORARY TABLES, LOCK TABLES, EXECUTE, CREATE VIEW, SHOW VIEW,
+              SHOW DATABASES, PROCESS, RELOAD ON *.* TO '{{ maxscale_client_user }}'@'%';
+        FLUSH PRIVILEGES;
+        SQL
+      args:
+        executable: /bin/bash
+      no_log: true
+
+- name: Configure MaxScale (galeramon)
+  hosts: maxscale_galera
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+
+  tasks:
+    - name: Deploy maxscale-galera.cnf
+      ansible.builtin.template:
+        src: ../templates/maxscale-galera.cnf.j2
+        dest: "{{ maxscale_config_path }}"
+        mode: "0640"
+        owner: maxscale
+        group: maxscale
+      register: mx_cnf
+
+    - name: Ensure MaxScale is started / restarted
+      ansible.builtin.service:
+        name: maxscale
+        state: "{{ 'restarted' if mx_cnf.changed else 'started' }}"
+        enabled: true
+
+    - name: Wait for MaxScale RW listener
+      ansible.builtin.wait_for:
+        port: "{{ maxscale_rw_port }}"
+        host: 127.0.0.1
+        delay: 2
+        timeout: 90
+
+    - name: Wait until galeramon sees cluster members
+      ansible.builtin.shell: |
+        set -euo pipefail
+        for i in $(seq 1 45); do
+          OUT=$(maxctrl list servers 2>/dev/null || true)
+          echo "$OUT" | grep -Eqi 'Master|Primary|Synced|Writer|Write' || { sleep 2; continue; }
+          printf '%s\n' "$OUT"
+          exit 0
+        done
+        maxctrl list servers || true
+        maxctrl list monitors || true
+        exit 1
+      args:
+        executable: /bin/bash
+      register: mx_servers
+      changed_when: false
+
+    - name: Show MaxScale servers
+      ansible.builtin.debug:
+        msg: "{{ mx_servers.stdout_lines }}"

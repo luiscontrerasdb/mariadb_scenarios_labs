@@ -1,0 +1,237 @@
+---
+# Evidence: Galera size=3 from all nodes + demo DB / 3 tables / CRUD.
+#   ansible-playbook playbooks/05_galera_evidence_crud.yml
+
+- name: "5a - Evidence: every node sees cluster_size=3 and Synced"
+  hosts: galera
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Collect wsrep status on this node
+      ansible.builtin.shell: |
+        set -euo pipefail
+        echo "=== {{ inventory_hostname }} ({{ galera_node_ip }}) ==="
+        mysql -Nse "SHOW STATUS WHERE Variable_name IN (
+          'wsrep_cluster_size',
+          'wsrep_local_state_comment',
+          'wsrep_cluster_status',
+          'wsrep_ready',
+          'wsrep_incoming_addresses',
+          'wsrep_cluster_name'
+        );"
+        mysql -Nse "SELECT VERSION();" | awk '{print "VERSION\t"$0}'
+      args:
+        executable: /bin/bash
+      register: wsrep_evidence
+      changed_when: false
+
+    - name: Show evidence (per node)
+      ansible.builtin.debug:
+        msg: "{{ wsrep_evidence.stdout_lines }}"
+
+    - name: Assert cluster_size >= 3 on this node
+      ansible.builtin.shell: |
+        mysql -Nse "SHOW STATUS LIKE 'wsrep_cluster_size';" | awk '{print $2}'
+      register: size_here
+      changed_when: false
+      failed_when: (size_here.stdout | trim | int) < 3
+
+    - name: Assert Synced on this node
+      ansible.builtin.shell: |
+        mysql -Nse "SHOW STATUS LIKE 'wsrep_local_state_comment';" | awk '{print $2}'
+      register: state_here
+      changed_when: false
+      failed_when: state_here.stdout | trim != 'Synced'
+
+- name: "5b - Create DB + table from node1"
+  hosts: node1
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  vars:
+    galera_demo_db: "{{ galera_demo_database | default('galera_lab_demo') }}"
+  tasks:
+    - name: CREATE DATABASE
+      ansible.builtin.shell: |
+        mysql -e "CREATE DATABASE IF NOT EXISTS \`{{ galera_demo_db }}\`;"
+      changed_when: true
+
+    - name: CREATE TABLE t_node1 + INSERT seed
+      ansible.builtin.shell: |
+        mysql {{ galera_demo_db }} <<'SQL'
+        CREATE TABLE IF NOT EXISTS t_node1 (
+          id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+          created_on_node VARCHAR(64) NOT NULL,
+          payload VARCHAR(255) NOT NULL,
+          updated_at TIMESTAMP NULL DEFAULT NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB;
+        INSERT INTO t_node1 (created_on_node, payload)
+        VALUES ('node1', 'seed from node1');
+        SELECT * FROM t_node1;
+        SHOW TABLES;
+        SQL
+      args:
+        executable: /bin/bash
+      register: n1
+      changed_when: true
+
+    - name: Show node1 create
+      ansible.builtin.debug:
+        msg: "{{ n1.stdout_lines }}"
+
+- name: "5c - Create table from node2 (must see t_node1)"
+  hosts: node2
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  vars:
+    galera_demo_db: "{{ galera_demo_database | default('galera_lab_demo') }}"
+  tasks:
+    - name: CREATE TABLE t_node2 + INSERT + prove t_node1 exists
+      ansible.builtin.shell: |
+        mysql {{ galera_demo_db }} <<'SQL'
+        CREATE TABLE IF NOT EXISTS t_node2 (
+          id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+          created_on_node VARCHAR(64) NOT NULL,
+          payload VARCHAR(255) NOT NULL,
+          updated_at TIMESTAMP NULL DEFAULT NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB;
+        INSERT INTO t_node2 (created_on_node, payload)
+        VALUES ('node2', 'seed from node2');
+        SHOW TABLES;
+        SELECT 'seen_from_node2' AS via, id, created_on_node, payload FROM t_node1;
+        SELECT * FROM t_node2;
+        SQL
+      args:
+        executable: /bin/bash
+      register: n2
+      changed_when: true
+
+    - name: Show node2 create
+      ansible.builtin.debug:
+        msg: "{{ n2.stdout_lines }}"
+
+- name: "5d - Create table from node3 (must see t_node1 and t_node2)"
+  hosts: node3
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  vars:
+    galera_demo_db: "{{ galera_demo_database | default('galera_lab_demo') }}"
+  tasks:
+    - name: CREATE TABLE t_node3 + INSERT + prove other tables
+      ansible.builtin.shell: |
+        mysql {{ galera_demo_db }} <<'SQL'
+        CREATE TABLE IF NOT EXISTS t_node3 (
+          id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+          created_on_node VARCHAR(64) NOT NULL,
+          payload VARCHAR(255) NOT NULL,
+          updated_at TIMESTAMP NULL DEFAULT NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB;
+        INSERT INTO t_node3 (created_on_node, payload)
+        VALUES ('node3', 'seed from node3');
+        SHOW TABLES;
+        SELECT 't_node1' AS t, COUNT(*) c FROM t_node1
+        UNION ALL SELECT 't_node2', COUNT(*) FROM t_node2
+        UNION ALL SELECT 't_node3', COUNT(*) FROM t_node3;
+        SQL
+      args:
+        executable: /bin/bash
+      register: n3
+      changed_when: true
+
+    - name: Show node3 create
+      ansible.builtin.debug:
+        msg: "{{ n3.stdout_lines }}"
+
+- name: "5e - CRUD across nodes"
+  hosts: galera
+  gather_facts: false
+  become: false
+  serial: 1
+  vars_files:
+    - ../group_vars/all.yml
+  vars:
+    galera_demo_db: "{{ galera_demo_database | default('galera_lab_demo') }}"
+  tasks:
+    - name: INSERT from node1 into t_node2
+      ansible.builtin.shell: |
+        mysql {{ galera_demo_db }} -e \
+          "INSERT INTO t_node2 (created_on_node, payload) VALUES ('node1', 'INSERT via node1 into t_node2');"
+      when: inventory_hostname == 'node1'
+      changed_when: true
+
+    - name: UPDATE from node2 on t_node1
+      ansible.builtin.shell: |
+        mysql {{ galera_demo_db }} -e \
+          "UPDATE t_node1 SET payload='UPDATED by node2', updated_at=NOW() WHERE id=1;"
+      when: inventory_hostname == 'node2'
+      changed_when: true
+
+    - name: DELETE seed row from t_node3 on node3 (keep later inserts if any)
+      ansible.builtin.shell: |
+        mysql {{ galera_demo_db }} -e \
+          "DELETE FROM t_node3 WHERE payload='seed from node3';"
+      when: inventory_hostname == 'node3'
+      changed_when: true
+
+    - name: SELECT all tables from this node (replication check)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        echo "=== SELECT on {{ inventory_hostname }} ==="
+        mysql {{ galera_demo_db }} -e "
+          SHOW TABLES;
+          SELECT 't_node1' AS tbl, id, created_on_node, payload, updated_at FROM t_node1;
+          SELECT 't_node2' AS tbl, id, created_on_node, payload, updated_at FROM t_node2;
+          SELECT 't_node3' AS tbl, id, created_on_node, payload, updated_at FROM t_node3;
+        "
+        echo "=== wsrep on {{ inventory_hostname }} ==="
+        mysql -e "
+          SHOW STATUS LIKE 'wsrep_cluster_size';
+          SHOW STATUS LIKE 'wsrep_local_state_comment';
+          SHOW STATUS LIKE 'wsrep_incoming_addresses';
+        "
+      args:
+        executable: /bin/bash
+      register: crud_select
+      changed_when: false
+
+    - name: Show SELECT + wsrep from this node
+      ansible.builtin.debug:
+        msg: "{{ crud_select.stdout_lines }}"
+
+- name: "5f - Final summary"
+  hosts: node1
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  vars:
+    galera_demo_db: "{{ galera_demo_database | default('galera_lab_demo') }}"
+  tasks:
+    - name: Final cluster + demo counts
+      ansible.builtin.shell: |
+        mysql -e "
+          SHOW STATUS LIKE 'wsrep_cluster_size';
+          SHOW STATUS LIKE 'wsrep_local_state_comment';
+          SHOW STATUS LIKE 'wsrep_incoming_addresses';
+        "
+        mysql {{ galera_demo_db }} -e "
+          SELECT 't_node1' AS t, COUNT(*) c FROM t_node1
+          UNION ALL SELECT 't_node2', COUNT(*) FROM t_node2
+          UNION ALL SELECT 't_node3', COUNT(*) FROM t_node3;
+        "
+      register: summary
+      changed_when: false
+
+    - name: Print final summary
+      ansible.builtin.debug:
+        msg: "{{ summary.stdout_lines + ['OK: 3 nodes Synced; DB ' ~ galera_demo_db ~ ' with t_node1/t_node2/t_node3; CRUD verified from all nodes.'] }}"

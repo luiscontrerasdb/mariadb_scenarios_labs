@@ -1,0 +1,14 @@
+[connection]
+id=galera-static
+type=ethernet
+interface-name={{ galera_iface | default(galera_interface) }}
+autoconnect=true
+
+[ipv4]
+method=manual
+addresses={{ galera_node_ip }}/{{ galera_netmask_cidr }}
+gateway={{ galera_gateway }}
+dns={{ galera_nameservers | join(';') }};
+
+[ipv6]
+method=disabled

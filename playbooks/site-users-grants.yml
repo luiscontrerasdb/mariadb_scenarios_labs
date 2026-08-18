@@ -1,0 +1,26 @@
+---
+# =============================================================================
+# site-users-grants.yml (USERS) - least-privilege users and roles
+# =============================================================================
+# Self-contained on node1: app_rw, app_ro, zbx_monitor-style monitor user.
+#
+#   ansible-playbook playbooks/site-users-grants.yml
+# =============================================================================
+
+- name: "1/6 Clone VMs"
+  ansible.builtin.import_playbook: 01_clone_vms.yml
+
+- name: "2/6 Static IPs"
+  ansible.builtin.import_playbook: 02_set_static_ip.yml
+
+- name: "3/6 Install MariaDB on node1"
+  ansible.builtin.import_playbook: ug_03_install.yml
+
+- name: "4/6 Create demo DB and grant least privilege"
+  ansible.builtin.import_playbook: ug_04_grants.yml
+
+- name: "5/6 Evidence"
+  ansible.builtin.import_playbook: ug_05_evidence.yml
+
+- name: "6/6 How to validate"
+  ansible.builtin.import_playbook: ug_06_howto.yml

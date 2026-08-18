@@ -1,0 +1,116 @@
+---
+# Detect OS family + version; validate supported matrix; choose network backend.
+# Supported:
+#   Debian 11/12/13 | Ubuntu 22.04/24.04/26.04 | RHEL 8/9/10 | AlmaLinux 8/9/10
+
+- name: Ensure facts
+  ansible.builtin.setup:
+    gather_subset: [distribution, os_family, packaging]
+  when: ansible_distribution is not defined
+
+- name: Read OS ID from os-release
+  ansible.builtin.command: bash -c '. /etc/os-release && echo "$ID|$ID_LIKE|$NAME|$VERSION_ID"'
+  register: os_release_line
+  changed_when: false
+
+- name: Split os-release fields
+  ansible.builtin.set_fact:
+    _os_id: "{{ os_release_line.stdout.split('|')[0] | lower | trim }}"
+    _os_id_like: "{{ os_release_line.stdout.split('|')[1] | lower | trim }}"
+    galera_os_name: "{{ os_release_line.stdout.split('|')[2] | trim }}"
+    galera_os_version: "{{ os_release_line.stdout.split('|')[3] | trim }}"
+
+- name: Map to galera_os_family
+  ansible.builtin.set_fact:
+    galera_os_family: >-
+      {{
+        'ubuntu' if _os_id == 'ubuntu' else
+        'debian' if _os_id == 'debian' else
+        'almalinux' if _os_id == 'almalinux' else
+        'rhel' if (_os_id in ['rhel', 'redhat'] or 'rhel' in _os_id_like.split()) else
+        'unsupported'
+      }}
+
+- name: Compute version keys
+  ansible.builtin.set_fact:
+    galera_os_version_major: "{{ galera_os_version.split('.')[0] }}"
+    # Ubuntu uses full VERSION_ID (22.04); others use major (12, 9, ...)
+    galera_os_version_key: "{{ galera_os_version if galera_os_family == 'ubuntu' else (galera_os_version.split('.')[0]) }}"
+
+- name: Load package map + supported OS matrix
+  ansible.builtin.include_vars:
+    file: "{{ playbook_dir }}/../vars/packages.yml"
+
+- name: Fail on unsupported OS family
+  ansible.builtin.fail:
+    msg: >-
+      Unsupported OS ID={{ _os_id }}.
+      Supported families: debian (11/12/13), ubuntu (22.04/24.04/26.04),
+      rhel (8/9/10), almalinux (8/9/10).
+  when: galera_os_family == 'unsupported'
+
+- name: Validate Debian/RHEL/Alma major version
+  ansible.builtin.assert:
+    that:
+      - galera_os_version_key | string in galera_supported_os[galera_os_family].majors
+    fail_msg: >-
+      {{ galera_os_family }} version {{ galera_os_version }} (key={{ galera_os_version_key }})
+      is not in supported majors {{ galera_supported_os[galera_os_family].majors }}.
+  when: galera_os_family in ['debian', 'rhel', 'almalinux']
+
+- name: Validate Ubuntu VERSION_ID
+  ansible.builtin.assert:
+    that:
+      - galera_os_version_key | string in galera_supported_os.ubuntu.versions
+    fail_msg: >-
+      Ubuntu {{ galera_os_version }} is not in supported list
+      {{ galera_supported_os.ubuntu.versions }} (also accepts 24.04).
+  when: galera_os_family == 'ubuntu'
+
+- name: Detect network backend tools
+  ansible.builtin.shell: |
+    set +e
+    if command -v nmcli >/dev/null 2>&1 && systemctl is-active --quiet NetworkManager 2>/dev/null; then
+      echo networkmanager
+    elif command -v nmcli >/dev/null 2>&1 && [ -d /etc/NetworkManager ]; then
+      echo networkmanager
+    elif command -v netplan >/dev/null 2>&1 && [ -d /etc/netplan ]; then
+      echo netplan
+    elif [ -f /etc/network/interfaces ] || [ -d /etc/network/interfaces.d ]; then
+      echo ifupdown
+    else
+      echo unknown
+    fi
+  args:
+    executable: /bin/bash
+  register: net_backend_detect
+  changed_when: false
+
+- name: Choose network backend (family default + detection)
+  ansible.builtin.set_fact:
+    galera_net_backend: >-
+      {{
+        'networkmanager' if galera_os_family in ['rhel', 'almalinux'] else
+        (
+          net_backend_detect.stdout | trim
+          if (net_backend_detect.stdout | trim) in ['networkmanager', 'netplan', 'ifupdown']
+          else galera_supported_os[galera_os_family].net_default
+        )
+      }}
+
+- name: Select packages and flags
+  ansible.builtin.set_fact:
+    galera_prereq_packages: "{{ galera_packages_map[galera_os_family].prereq }}"
+    galera_server_packages: "{{ galera_packages_map[galera_os_family].server }}"
+    galera_conflict_packages: "{{ galera_packages_map[galera_os_family].conflict | default([]) }}"
+    galera_is_debian_family: "{{ galera_os_family in ['ubuntu', 'debian'] }}"
+    galera_is_rhel_family: "{{ galera_os_family in ['rhel', 'almalinux'] }}"
+    # RHEL 8+ and Alma 8+ use dnf; keep flag for clarity
+    galera_use_dnf: "{{ galera_os_family in ['rhel', 'almalinux'] }}"
+
+- name: Show detected OS
+  ansible.builtin.debug:
+    msg: >-
+      Detected {{ galera_os_name }} {{ galera_os_version }}
+      -> family={{ galera_os_family }} key={{ galera_os_version_key }}
+      net={{ galera_net_backend }} (supported OK)

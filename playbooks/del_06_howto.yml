@@ -1,0 +1,11 @@
+---
+- hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - debug:
+        msg:
+          - "LAB READY - delayed replica (SQL_Delay={{ delayed_replica_seconds }}s on node3)"
+          - "node2 is hot replica; wait {{ delayed_replica_seconds }}s for node3 to apply"

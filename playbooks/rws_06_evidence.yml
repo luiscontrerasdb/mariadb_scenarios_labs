@@ -1,0 +1,246 @@
+---
+# Evidence for readwritesplit lab
+#
+# MaxScale behavior (master_accept_reads=false):
+# - RW :4006 - writes → primary; plain SELECT → replica (may lag)
+# - RO :4008 - replica only
+# Prove writes via INSERT ... @@server_id stored in a column, then wait for replica catch-up.
+
+- name: "Evidence A - servers roles"
+  hosts: rws_maxscale
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: maxctrl list servers
+      ansible.builtin.command: maxctrl list servers
+      register: mx
+      changed_when: false
+      failed_when: >
+        (('Write' not in mx.stdout) and ('Master' not in mx.stdout))
+        or (('Read' not in mx.stdout) and ('Slave' not in mx.stdout)
+            and ('Replica' not in mx.stdout))
+
+    - name: Show servers
+      ansible.builtin.debug:
+        msg: "{{ mx.stdout_lines }}"
+
+- name: "Evidence B - INSERT on RW port runs on primary (writer_sid)"
+  hosts: rws_maxscale
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: INSERT capturing @@server_id (evaluated on primary)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mysql || command -v mariadb)
+        export MYSQL_PWD='{{ maxscale_client_password }}'
+        PRIMARY_SID='{{ hostvars['node2'].mariadb_server_id }}'
+        RW_PORT='{{ maxscale_rw_port }}'
+        USER='{{ maxscale_client_user }}'
+        DB='{{ rwsplit_demo_database }}'
+
+        # Abort on SQL errors (default mysql client otherwise exits 0)
+        run_sql() {
+          "$CLI" -h127.0.0.1 -P"${RW_PORT}" -u"${USER}" \
+            --protocol=TCP --abort-source-on-error -e "$1"
+        }
+
+        run_sql "CREATE DATABASE IF NOT EXISTS \`${DB}\`;"
+        run_sql "CREATE TABLE IF NOT EXISTS \`${DB}\`.t_rw (
+          id INT PRIMARY KEY AUTO_INCREMENT,
+          msg VARCHAR(64),
+          writer_sid INT,
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );"
+        run_sql "INSERT INTO \`${DB}\`.t_rw(msg, writer_sid)
+          VALUES('rwsplit-write', @@server_id);"
+
+        # SELECT may hit a lagging replica - retry until row is visible
+        SID=""
+        for i in $(seq 1 45); do
+          SID=$("$CLI" -h127.0.0.1 -P"${RW_PORT}" -u"${USER}" \
+            --protocol=TCP -Nse \
+            "SELECT writer_sid FROM \`${DB}\`.t_rw ORDER BY id DESC LIMIT 1;" 2>/dev/null || true)
+          SID=$(echo "${SID}" | tr -d '[:space:]')
+          echo "try=$i writer_sid='${SID}' expected=${PRIMARY_SID}"
+          if [ -n "${SID}" ] && [ "${SID}" = "${PRIMARY_SID}" ]; then
+            echo "OK INSERT executed on primary (writer_sid=${SID})"
+            exit 0
+          fi
+          sleep 1
+        done
+
+        echo "FAIL: writer_sid not ${PRIMARY_SID} after INSERT (last='${SID}')"
+        maxctrl list servers || true
+        # Direct check on primary (bypass MaxScale) for diagnosis
+        echo "=== direct primary probe (best-effort) ==="
+        ssh -o StrictHostKeyChecking=no -o ConnectTimeout=5 \
+          root@{{ hostvars['node2'].ansible_host }} \
+          "mariadb -Nse \"SELECT id,writer_sid,msg FROM ${DB}.t_rw ORDER BY id DESC LIMIT 3;\" 2>/dev/null" \
+          || true
+        exit 1
+      args:
+        executable: /bin/bash
+      register: wr
+      changed_when: true
+
+    - name: Write path OK
+      ansible.builtin.debug:
+        msg: "{{ wr.stdout_lines }}"
+
+- name: "Evidence B2 - confirm writer_sid on primary host (bypass MaxScale)"
+  hosts: rws_primary
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Assert latest writer_sid on primary equals this server-id
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        SID=$("$CLI" -Nse "SELECT writer_sid FROM {{ rwsplit_demo_database }}.t_rw ORDER BY id DESC LIMIT 1;")
+        ME=$("$CLI" -Nse "SELECT @@server_id;")
+        echo "primary_host={{ inventory_hostname }} @@server_id=${ME} writer_sid=${SID}"
+        [ -n "${SID}" ] && [ "${SID}" = "${ME}" ] && [ "${ME}" = "{{ mariadb_server_id }}" ]
+      args:
+        executable: /bin/bash
+      register: pcheck
+      changed_when: false
+
+    - name: Primary confirm OK
+      ansible.builtin.debug:
+        msg: "{{ pcheck.stdout }}"
+
+- name: "Evidence C - SELECT on RW port prefers a replica"
+  hosts: rws_maxscale
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Plain SELECT on RW should NOT be primary server-id
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mysql || command -v mariadb)
+        export MYSQL_PWD='{{ maxscale_client_password }}'
+        PRIMARY_SID='{{ hostvars['node2'].mariadb_server_id }}'
+        for i in $(seq 1 20); do
+          set +e
+          OUT=$("$CLI" -h127.0.0.1 -P{{ maxscale_rw_port }} -u{{ maxscale_client_user }} \
+            --protocol=TCP -Nse "SELECT CONCAT(@@server_id, ':', @@read_only);" 2>&1)
+          RC=$?
+          set -e
+          echo "try=$i rc=$RC out=[$OUT]"
+          [ "$RC" -eq 0 ] || { sleep 1; continue; }
+          SID=${OUT%%:*}
+          RO=${OUT##*:}
+          # MariaDB returns ON/OFF (or 1/0 depending on version/client)
+          case "$RO" in 1|ON|on|TRUE|true) RO_OK=1 ;; *) RO_OK=0 ;; esac
+          if [ "$SID" != "$PRIMARY_SID" ] && [ "$RO_OK" = "1" ]; then
+            echo "OK RW SELECT hit replica sid=$SID read_only=$RO"
+            exit 0
+          fi
+          sleep 1
+        done
+        echo "FAIL: RW SELECT did not hit a replica"
+        maxctrl list servers || true
+        exit 1
+      args:
+        executable: /bin/bash
+      register: rw_sel
+      changed_when: false
+
+    - name: RW SELECT path OK
+      ansible.builtin.debug:
+        msg: "{{ rw_sel.stdout_lines }}"
+
+- name: "Evidence D - SELECT on RO port hits a replica"
+  hosts: rws_maxscale
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Wait for RO listener
+      ansible.builtin.wait_for:
+        port: "{{ maxscale_ro_port }}"
+        host: 127.0.0.1
+        timeout: 30
+
+    - name: SELECT on RO port
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mysql || command -v mariadb)
+        export MYSQL_PWD='{{ maxscale_client_password }}'
+        PRIMARY_SID='{{ hostvars['node2'].mariadb_server_id }}'
+        echo "=== listeners / services ==="
+        maxctrl list listeners || true
+        maxctrl list services || true
+        for i in $(seq 1 20); do
+          set +e
+          OUT=$("$CLI" -h127.0.0.1 -P{{ maxscale_ro_port }} -u{{ maxscale_client_user }} \
+            --protocol=TCP -Nse "SELECT CONCAT(@@server_id, ':', @@read_only);" 2>&1)
+          RC=$?
+          set -e
+          echo "try=$i rc=$RC out=[$OUT]"
+          if [ "$RC" -ne 0 ]; then
+            sleep 2
+            continue
+          fi
+          SID=${OUT%%:*}
+          RO=${OUT##*:}
+          case "$RO" in 1|ON|on|TRUE|true) RO_OK=1 ;; *) RO_OK=0 ;; esac
+          if [ "$RO_OK" = "1" ] && [ "$SID" != "$PRIMARY_SID" ]; then
+            echo "OK RO SELECT hit replica sid=$SID read_only=$RO"
+            exit 0
+          fi
+          if [ "$RO_OK" = "1" ]; then
+            echo "OK RO SELECT read_only=$RO sid=$SID"
+            exit 0
+          fi
+          sleep 1
+        done
+        echo "FAIL: RO :{{ maxscale_ro_port }} did not return a replica"
+        maxctrl list servers || true
+        exit 1
+      args:
+        executable: /bin/bash
+      register: ro
+      changed_when: false
+
+    - name: RO path OK
+      ansible.builtin.debug:
+        msg: "{{ ro.stdout_lines }}"
+
+- name: "Evidence E - row visible on both replicas"
+  hosts: rws_replica
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Wait for demo row
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        for i in $(seq 1 45); do
+          c=$("$CLI" -Nse "SELECT COUNT(*) FROM {{ rwsplit_demo_database }}.t_rw" 2>/dev/null || echo 0)
+          echo "try=$i count=$c"
+          [ "$c" -ge 1 ] && { echo "ok count=$c"; exit 0; }
+          sleep 1
+        done
+        echo "missing demo row on {{ inventory_hostname }}"
+        exit 1
+      args:
+        executable: /bin/bash
+      register: cnt
+      changed_when: false
+
+    - name: Replica has data
+      ansible.builtin.debug:
+        msg: "{{ cnt.stdout_lines }}"

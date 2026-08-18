@@ -1,0 +1,13 @@
+---
+- name: How to validate switchover lab
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Next steps
+      ansible.builtin.debug:
+        msg:
+          - "LAB READY - switchover complete: node2 is primary; node1+node3 replicate from node2"
+          - "Check on node2: mariadb -e 'SELECT @@read_only'  (expect 0)"
+          - "Check on node1/node3: Master_Host should be 192.168.8.152"

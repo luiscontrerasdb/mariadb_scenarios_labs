@@ -1,0 +1,60 @@
+---
+# Simulate Galera site down; promote node4 to writable primary
+
+- name: Stop MariaDB on Galera site (node1-3)
+  hosts: galera
+  gather_facts: false
+  become: false
+  serial: 1
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Stop MariaDB
+      ansible.builtin.service:
+        name: mariadb
+        state: stopped
+
+    - name: Confirm port 3306 is down
+      ansible.builtin.wait_for:
+        port: 3306
+        host: 127.0.0.1
+        state: stopped
+        timeout: 30
+
+- name: Promote async DR node4 to writable primary
+  hosts: gad_dr
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Stop replication and enable writes
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "STOP SLAVE;"
+        "$CLI" -e "RESET SLAVE ALL;"
+        "$CLI" -e "SET GLOBAL read_only=OFF;"
+        ro=$("$CLI" -Nse "SELECT @@read_only")
+        echo "read_only=$ro"
+        [ "$ro" = "0" ]
+      args:
+        executable: /bin/bash
+      register: promote
+      changed_when: true
+
+    - name: INSERT proof row on promoted DR
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "
+          INSERT INTO {{ gdf_demo_database }}.t(msg) VALUES('after-dr-promotion');
+          SELECT id, msg FROM {{ gdf_demo_database }}.t ORDER BY id;"
+      args:
+        executable: /bin/bash
+      register: insert
+      changed_when: true
+
+    - name: Failover promotion evidence
+      ansible.builtin.debug:
+        msg: "{{ promote.stdout_lines + insert.stdout_lines }}"

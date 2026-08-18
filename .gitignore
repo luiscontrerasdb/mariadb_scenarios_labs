@@ -1,0 +1,22 @@
+.env
+*.vault
+vault.yml
+group_vars/*/vault.yml
+*.retry
+.ansible/
+__pycache__/
+*.pyc
+proxmox_token*
+*.pem
+*.key
+!templates/**
+.DS_Store
+*.log
+
+# Run logs (created on first run; do not share)
+logs/*
+!logs/.gitkeep
+
+# Lab SSH keypair (created on first run; never commit)
+.ssh/*
+!.ssh/.gitkeep

@@ -1,0 +1,54 @@
+---
+- name: Generate self-signed CA and server certificates
+  hosts: tls_primary
+  gather_facts: true
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - import_tasks: ../tasks/detect_os.yml
+    - set_fact:
+        tls_cnf_dest: "{{ mariadb_repl_config_path_rhel if galera_is_rhel_family | bool else mariadb_repl_config_path }}"
+    - file: {path: "{{ item }}", state: absent}
+      loop: ["{{ galera_config_path }}", "{{ galera_config_path_rhel }}"]
+    - file: {path: "{{ tls_ssl_dir }}", state: directory, mode: "0750", owner: mysql, group: mysql}
+    - shell: |
+        set -euo pipefail
+        cd "{{ tls_ssl_dir }}"
+        openssl genrsa -out ca-key.pem 4096
+        chmod 600 ca-key.pem
+        chown mysql:mysql ca-key.pem
+        openssl req -new -x509 -nodes -days 3650 -key ca-key.pem -out ca.pem \
+          -subj "/CN={{ tls_ssl_ca_cn }}"
+        chown mysql:mysql ca.pem
+        openssl genrsa -out server-key.pem 4096
+        chmod 600 server-key.pem
+        chown mysql:mysql server-key.pem
+        openssl req -new -key server-key.pem -out server-req.pem \
+          -subj "/CN={{ tls_ssl_server_cn }}"
+        chown mysql:mysql server-req.pem
+        openssl x509 -req -in server-req.pem -days 3650 -CA ca.pem -CAkey ca-key.pem \
+          -CAcreateserial -out server-cert.pem
+        chown mysql:mysql server-cert.pem server-req.pem
+        rm -f server-req.pem ca.srl
+        ls -la "{{ tls_ssl_dir }}"
+      args: {executable: /bin/bash}
+
+    - file: {path: "{{ tls_cnf_dest | dirname }}", state: directory, mode: "0755"}
+    - template: {src: ../templates/mariadb-standalone.cnf.j2, dest: "{{ tls_cnf_dest }}", mode: "0644"}
+    - template: {src: ../templates/mariadb-tls.cnf.j2, dest: "{{ tls_cnf_dest | dirname }}/65-tls.cnf", mode: "0644"}
+    - service: {name: mariadb, state: restarted, enabled: true}
+    - wait_for: {port: 3306, host: 127.0.0.1, delay: 2, timeout: 60}
+    - shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" <<SQL
+        CREATE DATABASE IF NOT EXISTS {{ tls_demo_database }};
+        USE {{ tls_demo_database }};
+        CREATE TABLE IF NOT EXISTS t(id INT PRIMARY KEY AUTO_INCREMENT, msg VARCHAR(64));
+        INSERT INTO t(msg) VALUES('tls-seed');
+        CREATE USER IF NOT EXISTS '{{ tls_lab_user }}'@'%' IDENTIFIED BY '{{ tls_lab_password }}' REQUIRE SSL;
+        GRANT SELECT, INSERT, UPDATE, DELETE ON {{ tls_demo_database }}.* TO '{{ tls_lab_user }}'@'%';
+        FLUSH PRIVILEGES;
+        SQL
+      args: {executable: /bin/bash}
+      no_log: true

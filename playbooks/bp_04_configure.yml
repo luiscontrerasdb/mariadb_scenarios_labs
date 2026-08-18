@@ -1,0 +1,24 @@
+---
+- name: Configure binlog primary for backup + PITR
+  hosts: bp_primary
+  gather_facts: true
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - import_tasks: ../tasks/detect_os.yml
+    - set_fact:
+        repl_cnf_dest: "{{ mariadb_repl_config_path_rhel if galera_is_rhel_family | bool else mariadb_repl_config_path }}"
+    - file: {path: "{{ item }}", state: absent}
+      loop: ["{{ galera_config_path }}", "{{ galera_config_path_rhel }}"]
+    - file: {path: "{{ repl_cnf_dest | dirname }}", state: directory, mode: "0755"}
+    - template: {src: ../templates/mariadb-primary.cnf.j2, dest: "{{ repl_cnf_dest }}", mode: "0644"}
+    - file: {path: "{{ backup_pitr_lab_dir }}", state: directory, mode: "0755"}
+    - service: {name: mariadb, state: restarted, enabled: true}
+    - wait_for: {port: 3306, host: 127.0.0.1, delay: 2, timeout: 60}
+    - shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "STOP SLAVE; RESET SLAVE ALL;" || true
+        "$CLI" -e "RESET MASTER;"
+        "$CLI" -e "CREATE DATABASE IF NOT EXISTS {{ backup_pitr_demo_database }};"
+      args: {executable: /bin/bash}

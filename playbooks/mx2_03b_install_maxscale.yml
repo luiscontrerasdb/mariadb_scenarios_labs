@@ -1,0 +1,16 @@
+---
+# Install MaxScale on node1 (in front of primary node2 + replicas node3/node4)
+- name: Install MaxScale on node1
+  hosts: mx2_maxscale
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+    - ../vars/packages.yml
+
+  tasks:
+    - name: Detect OS
+      ansible.builtin.import_tasks: ../tasks/detect_os.yml
+
+    - name: Install MaxScale
+      ansible.builtin.import_tasks: ../tasks/install_maxscale.yml

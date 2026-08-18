@@ -1,0 +1,7 @@
+# Standalone MariaDB (no replication / no Galera) - shard backend
+[mysqld]
+server-id = {{ mariadb_server_id | default(1) }}
+bind-address = 0.0.0.0
+# Local binlog optional (not used for cross-shard repl in this lab)
+log_bin = mysql-bin
+binlog_format = ROW

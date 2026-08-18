@@ -1,0 +1,59 @@
+---
+# Final how-to: validate MaxScale ops lab.
+#
+#   ansible-playbook playbooks/mxo_08_howto.yml
+
+- name: "How to validate (cheat sheet)"
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  vars:
+    mx_ip: "{{ hostvars['node1'].ansible_host | default('192.168.8.151') }}"
+    pri_ip: "{{ hostvars['node2'].ansible_host | default('192.168.8.152') }}"
+    rep_ip: "{{ hostvars['node3'].ansible_host | default('192.168.8.153') }}"
+  tasks:
+    - name: Print validation guide
+      ansible.builtin.debug:
+        msg:
+          - "================================================================"
+          - " LAB READY - MaxScale operational drills (maxctrl)"
+          - "================================================================"
+          - " Topology:"
+          - "   node1 {{ mx_ip }}  -> MaxScale  (RW :{{ maxscale_rw_port }}, RO :{{ maxscale_ro_port }}, admin :8989)"
+          - "   node2 {{ pri_ip }}  -> MariaDB PRIMARY  (server section: primary)"
+          - "   node3 {{ rep_ip }}  -> MariaDB REPLICA  (server section: replica)"
+          - ""
+          - " 1) List servers and services"
+          - "    ssh root@{{ mx_ip }}"
+          - "    maxctrl list servers"
+          - "    maxctrl list services"
+          - "    maxctrl list listeners"
+          - ""
+          - " 2) Put replica in maintenance (safe lab drill)"
+          - "    maxctrl set server replica maintenance"
+          - "    maxctrl list servers"
+          - "    # Writes still go to primary; replica excluded from new routing"
+          - ""
+          - " 3) Clear maintenance"
+          - "    maxctrl clear server replica maintenance"
+          - ""
+          - " 4) Drain replica (graceful: finish existing sessions, no new ones)"
+          - "    maxctrl set server replica drain"
+          - "    maxctrl list servers"
+          - "    maxctrl clear server replica drain"
+          - ""
+          - " 5) Verify app path still works"
+          - "    mysql -h{{ mx_ip }} -P{{ maxscale_rw_port }} -u{{ maxscale_client_user }} -p'{{ maxscale_client_password }}' \\"
+          - "      -e \"SELECT * FROM {{ maxscale_ops_demo_database }}.t_ops ORDER BY id;\""
+          - ""
+          - " Safety notes:"
+          - "   - Do NOT drain/set maintenance on primary during normal app traffic"
+          - "   - For primary maintenance use switchover first (see site-maxscale-failover.yml)"
+          - "   - maxctrl set server <name> maintenance --force closes connections immediately"
+          - ""
+          - " Re-run evidence only:"
+          - "   ansible-playbook playbooks/mxo_07_evidence.yml"
+          - "================================================================"

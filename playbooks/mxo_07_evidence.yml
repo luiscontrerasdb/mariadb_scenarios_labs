@@ -1,0 +1,119 @@
+---
+# Evidence: MaxScale cluster healthy after ops drill.
+#
+#   ansible-playbook playbooks/mxo_07_evidence.yml
+
+- name: "Evidence A - replication healthy"
+  hosts: mariadb_replica
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Assert Slave_IO and Slave_SQL are Yes
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        field() { awk -F': *' '{sub(/^ +/, "", $1)} $1 == v {print $2; exit}' v="$1"; }
+        ST=$("$CLI" -e 'SHOW SLAVE STATUS\G')
+        IO=$(printf '%s\n' "$ST" | field Slave_IO_Running)
+        SQ=$(printf '%s\n' "$ST" | field Slave_SQL_Running)
+        echo "Slave_IO_Running=$IO Slave_SQL_Running=$SQ"
+        [ "$IO" = "Yes" ] && [ "$SQ" = "Yes" ]
+      args:
+        executable: /bin/bash
+      register: repl_ok
+      changed_when: false
+
+    - name: Replication OK
+      ansible.builtin.debug:
+        msg: "{{ repl_ok.stdout }}"
+
+- name: "Evidence B - MaxScale servers healthy, no maintenance/drain flags"
+  hosts: maxscale
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: maxctrl list servers
+      ansible.builtin.command: maxctrl list servers
+      register: mx_list
+      changed_when: false
+      failed_when: >
+        (
+          ('Write' not in mx_list.stdout) and
+          ('Master' not in mx_list.stdout)
+        ) or
+        (
+          ('Read' not in mx_list.stdout) and
+          ('Slave' not in mx_list.stdout) and
+          ('Replica' not in mx_list.stdout)
+        )
+
+    - name: Show servers
+      ansible.builtin.debug:
+        msg: "{{ mx_list.stdout_lines }}"
+
+- name: "Evidence C - CRUD via MaxScale after ops drill"
+  hosts: maxscale
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: INSERT + SELECT via MaxScale RW
+      ansible.builtin.shell: |
+        set -euo pipefail
+        mysql -h127.0.0.1 -P{{ maxscale_rw_port }} \
+          -u{{ maxscale_client_user }} -p'{{ maxscale_client_password }}' \
+          --protocol=TCP --abort-source-on-error <<SQL
+        INSERT INTO {{ maxscale_ops_demo_database }}.t_ops(phase) VALUES('after-ops-evidence');
+        SELECT id, phase, created_at FROM {{ maxscale_ops_demo_database }}.t_ops ORDER BY id;
+        SQL
+      args:
+        executable: /bin/bash
+      no_log: true
+      register: crud
+      changed_when: true
+
+    - name: Assert all drill phases present
+      ansible.builtin.assert:
+        that:
+          - "'before-ops' in crud.stdout"
+          - "'replica-in-maintenance' in crud.stdout"
+          - "'after-ops-evidence' in crud.stdout"
+        fail_msg: "Missing expected rows: {{ crud.stdout }}"
+
+    - name: Post-ops CRUD OK
+      ansible.builtin.debug:
+        msg: "{{ crud.stdout_lines }}"
+
+- name: "Evidence D - row replicated to replica"
+  hosts: mariadb_replica
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Wait for after-ops row on replica
+      ansible.builtin.shell: |
+        set -euo pipefail
+        for i in $(seq 1 30); do
+          CNT=$(mysql -Nse "SELECT COUNT(*) FROM {{ maxscale_ops_demo_database }}.t_ops WHERE phase='after-ops-evidence';" 2>/dev/null || echo 0)
+          if [ "${CNT}" -ge 1 ]; then
+            mysql -e "SELECT id, phase FROM {{ maxscale_ops_demo_database }}.t_ops ORDER BY id;"
+            exit 0
+          fi
+          sleep 1
+        done
+        echo "row not replicated yet"
+        exit 1
+      args:
+        executable: /bin/bash
+      register: repl_data
+      changed_when: false
+
+    - name: Data on replica
+      ansible.builtin.debug:
+        msg: "{{ repl_data.stdout_lines }}"

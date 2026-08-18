@@ -1,0 +1,20 @@
+# Galera config - managed by Ansible (lab)
+[mysqld]
+bind-address = 0.0.0.0
+binlog_format = ROW
+default_storage_engine = InnoDB
+innodb_autoinc_lock_mode = 2
+
+wsrep_on = ON
+wsrep_provider = {{ galera_wsrep_provider }}
+wsrep_cluster_name = {{ galera_cluster_name }}
+wsrep_cluster_address = gcomm://{{ galera_cluster_peers }}
+wsrep_node_address = {{ galera_node_ip }}
+wsrep_node_name = {{ inventory_hostname }}
+# Lab default: rsync SST (no SST user). Use mariabackup + galera_sst_auth if you change method.
+wsrep_sst_method = {{ galera_sst_method }}
+{% if galera_sst_method == 'mariabackup' %}
+wsrep_sst_auth = {{ galera_sst_user }}:{{ galera_sst_password }}
+{% endif %}
+wsrep_provider_options = "gcache.size=1G"
+wsrep_slave_threads = 4

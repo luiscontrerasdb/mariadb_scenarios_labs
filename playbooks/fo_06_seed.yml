@@ -1,0 +1,30 @@
+---
+# Seed demo rows through MaxScale before crashing the primary
+
+- name: Seed via MaxScale RW port
+  hosts: maxscale
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: CREATE/INSERT via MaxScale
+      ansible.builtin.shell: |
+        set -euo pipefail
+        mysql -h127.0.0.1 -P{{ maxscale_rw_port }} \
+          -u{{ maxscale_client_user }} -p'{{ maxscale_client_password }}' \
+          --protocol=TCP --abort-source-on-error -e "
+          CREATE DATABASE IF NOT EXISTS {{ failover_demo_database }};
+          CREATE TABLE IF NOT EXISTS {{ failover_demo_database }}.t(
+            id INT PRIMARY KEY AUTO_INCREMENT,
+            msg VARCHAR(64),
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP);
+          INSERT INTO {{ failover_demo_database }}.t(msg) VALUES('before-failover');
+          SELECT COUNT(*) AS rows_before FROM {{ failover_demo_database }}.t;"
+      args:
+        executable: /bin/bash
+      register: seed
+
+    - name: Show seed
+      ansible.builtin.debug:
+        msg: "{{ seed.stdout_lines }}"

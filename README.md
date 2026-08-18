@@ -13,6 +13,7 @@ You only need **one script**: `./mariadb-lab.sh`.
 | You get | Purpose |
 |---------|---------|
 | [`README.md`](README.md) | How to configure and run the lab |
+| [`docs/SCENARIO_MATRIX.md`](docs/SCENARIO_MATRIX.md) | Symptom / ticket → menu id |
 | [`mariadb-lab.sh`](mariadb-lab.sh) | The only command you run |
 | [`ansible.cfg`](ansible.cfg) + [`requirements.yml`](requirements.yml) | Ansible defaults and collections |
 | [`group_vars/all.yml`](group_vars/all.yml) | Token, Proxmox, passwords, versions |
@@ -51,7 +52,7 @@ If a scenario fails, tear the VMs down with `REMOVE --destroy` and try another o
 5. [MariaDB Enterprise customer key (required for installs)](#5-mariadb-enterprise-customer-key-required-for-installs)
 6. [Install (one-time)](#6-install-one-time)
 7. [How to use](#7-how-to-use)
-8. [Available options](#8-available-options)
+8. [Available options](#8-available-options) — ticket map: [docs/SCENARIO_MATRIX.md](docs/SCENARIO_MATRIX.md)
 9. [Typical workflow](#9-typical-workflow)
 10. [SSH key (passwordless login)](#10-ssh-key-passwordless-login)
 11. [If something fails](#11-if-something-fails)
@@ -563,6 +564,8 @@ Logs are written under `logs/` (latest run: `logs/ansible-menu-latest.log`).
 
 Each id is what you pass to `-c`. **VMs** is which of `node1`–`node4` the scenario uses.
 
+Support colleagues: pick a drill from the [scenario matrix](docs/SCENARIO_MATRIX.md) (symptom / ticket → menu id).
+
 ### Ops helpers (use these around every lab)
 
 | Id | What it does | VMs |
@@ -642,6 +645,38 @@ Default upgrade path is **10.6 → 11.4** for MariaDB/Galera and **24.02 → 25.
 | `node2` | `202` | `192.168.8.152` | Galera member / primary / mid replica |
 | `node3` | `203` | `192.168.8.153` | Galera member / replica / leaf / delayed |
 | `node4` | `204` | `192.168.8.154` | MaxScale / extra replica / shard / async DR |
+
+### Topology sketches (default IPs)
+
+Clone map (template is not a lab node):
+
+```mermaid
+flowchart LR
+  T["Template VMID 100"] --> N1["node1 201 / 192.168.8.151"]
+  T --> N2["node2 202 / 192.168.8.152"]
+  T --> N3["node3 203 / 192.168.8.153"]
+  T --> N4["node4 204 / 192.168.8.154"]
+```
+
+**I** — Galera + MaxScale (app never talks to DB nodes):
+
+```mermaid
+flowchart LR
+  APP[App] --> MX["node4 MaxScale"]
+  MX --> G1[node1 Galera]
+  MX --> G2[node2 Galera]
+  MX --> G3[node3 Galera]
+  G1 --- G2 --- G3
+```
+
+**T / X** — Galera + async DR on node4 (X promotes DR if the Galera site is down):
+
+```mermaid
+flowchart LR
+  G1[node1] --- G2[node2]
+  G2 --- G3[node3]
+  G1 -->|"async replica"| DR["node4 DR"]
+```
 
 ---
 
@@ -962,4 +997,3 @@ Open any `playbooks/site-*.yml` to see the exact `import_playbook` order for tha
 ## License / use
 
 Internal MariaDB lab automation. Share with colleagues who have a Proxmox lab and a MariaDB Enterprise download token. Do not point this at production.
-# mariadb_scenarios_labs

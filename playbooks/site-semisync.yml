@@ -1,0 +1,8 @@
+---
+# Semi-sync GTID: node1 primary, node2+node3 replicas (node4 unused)
+- import_playbook: 01_clone_vms.yml
+- import_playbook: 02_set_static_ip.yml
+- import_playbook: ss_03_install.yml
+- import_playbook: ss_04_configure.yml
+- import_playbook: ss_05_evidence.yml
+- import_playbook: ss_06_howto.yml

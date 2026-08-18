@@ -1,0 +1,289 @@
+---
+# Clone template VMID 100 on Proxmox over SSH (qm).
+#
+# Idempotent for re-runs: if a lab VMID already exists, qm clone is SKIPPED
+# (VM is started if stopped). Topology sites still continue with 02 + install
+# + configure - there is no install-only mode. See README §5.0.
+#
+# Template 100 = guest OS image, NIC often ens18, NO Cloud-Init (and not required).
+# Do NOT attach a cloudinit disk: storage 'local' may not support ISO/images
+# and qm start can fail with "generating cloud-init ISO".
+#
+# Network plan: clone (or reuse) → start → qemu-guest-agent → force static IP
+# (works without Cloud-Init).
+
+- name: Clone Galera VMs on Proxmox via SSH
+  hosts: proxmox
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../vars/galera_vms.yml
+    - ../group_vars/all.yml
+
+  tasks:
+    - name: Check template {{ proxmox_template_vmid }} exists
+      ansible.builtin.command: qm config {{ proxmox_template_vmid }}
+      register: tpl_cfg
+      changed_when: false
+
+    - name: Note - no Cloud-Init on template (by design)
+      ansible.builtin.debug:
+        msg: >-
+          Template {{ proxmox_template_vmid }} has no Cloud-Init disk (OK).
+          Clones keep .100 until guest-agent sets .151/.152/.153.
+
+    - name: Full clone each VM (skip if VMID already exists)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if qm status {{ item.vmid }} >/dev/null 2>&1; then
+          echo "EXISTS"
+          exit 0
+        fi
+        qm clone {{ proxmox_template_vmid }} {{ item.vmid }} \
+          --name {{ item.name }} \
+          --full 1
+        echo "CLONED"
+      args:
+        executable: /bin/bash
+      loop: "{{ galera_vms }}"
+      loop_control:
+        label: "{{ item.name }} ({{ item.vmid }})"
+      register: clone_out
+      changed_when: "'CLONED' in clone_out.stdout"
+
+    - name: Set name + agent only (NO cloudinit / NO ipconfig0)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        qm set {{ item.vmid }} --name {{ item.name }}
+        qm set {{ item.vmid }} --agent enabled=1
+        # Remove leftover cloudinit from an older failed run
+        # (would make qm start try to build an ISO on 'local')
+        if qm config {{ item.vmid }} | grep -qi cloudinit; then
+          qm set {{ item.vmid }} --delete ide2 || true
+          qm set {{ item.vmid }} --ide2 none,media=cdrom || true
+          qm set {{ item.vmid }} --delete ipconfig0 || true
+          qm set {{ item.vmid }} --delete ciuser || true
+          qm set {{ item.vmid }} --delete cipassword || true
+          qm set {{ item.vmid }} --delete nameserver || true
+          qm set {{ item.vmid }} --delete searchdomain || true
+        fi
+        echo "OK"
+      args:
+        executable: /bin/bash
+      loop: "{{ galera_vms }}"
+      loop_control:
+        label: "{{ item.name }}"
+
+    - name: Start (power on) VMs
+      ansible.builtin.shell: |
+        set -euo pipefail
+        status=$(qm status {{ item.vmid }} | awk '{print $2}')
+        if [ "$status" = "running" ]; then
+          echo "ALREADY_RUNNING"
+          exit 0
+        fi
+        qm start {{ item.vmid }}
+        echo "STARTED"
+      args:
+        executable: /bin/bash
+      loop: "{{ galera_vms }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: start_out
+      changed_when: "'STARTED' in start_out.stdout"
+
+    - name: Wait for qemu-guest-agent (verbose)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        for i in $(seq 1 36); do
+          if qm agent {{ item.vmid }} ping >/dev/null 2>&1; then
+            echo "AGENT_OK after ${i} tries"
+            exit 0
+          fi
+          echo "waiting guest-agent on {{ item.vmid }} try=$i/36 ..."
+          sleep 5
+        done
+        echo "AGENT_TIMEOUT"
+        exit 1
+      args:
+        executable: /bin/bash
+      loop: "{{ galera_vms }}"
+      loop_control:
+        label: "{{ item.name }} ({{ item.vmid }})"
+      changed_when: false
+
+    - name: Show guest NICs via guest-agent
+      ansible.builtin.shell: |
+        set +e
+        echo "=== status {{ item.vmid }} ==="
+        qm status {{ item.vmid }}
+        echo "=== NICs {{ item.vmid }} ==="
+        qm guest cmd {{ item.vmid }} network-get-interfaces 2>&1 | head -c 3000
+        echo
+        ping -c 1 -W 2 {{ item.ip }} 2>&1 || true
+      args:
+        executable: /bin/bash
+      loop: "{{ galera_vms }}"
+      loop_control:
+        label: "{{ item.name }}"
+      register: nic_diag
+      changed_when: false
+      failed_when: false
+
+    - name: Print NIC diagnosis
+      ansible.builtin.debug:
+        msg: "{{ item.stdout_lines | default([]) }}"
+      loop: "{{ nic_diag.results }}"
+      loop_control:
+        label: "{{ item.item.name | default('vm') }}"
+
+    - name: Force static IP via guest-agent (ifupdown / netplan / NetworkManager)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if ping -c 1 -W 2 {{ item.ip }} >/dev/null 2>&1; then
+          echo "IP_ALREADY_UP"
+          exit 0
+        fi
+        qm guest exec {{ item.vmid }} -- bash -c '
+          set +e
+          IFACE=$(ip -o link show | awk -F": " '\''$2!~/lo|vir|docker|br-|veth/{gsub(/@.*/, "", $2); print $2; exit}'\'')
+          IP="{{ item.ip }}"
+          GW="{{ galera_gateway }}"
+          MASK="{{ galera_netmask_cidr }}"
+          DNS="{{ galera_nameservers | first }}"
+          echo "IFACE=$IFACE -> $IP/$MASK gw $GW"
+          hostnamectl set-hostname "{{ item.name }}" 2>/dev/null || hostname "{{ item.name }}"
+
+          # Persist config for common backends
+          if command -v nmcli >/dev/null 2>&1; then
+            mkdir -p /etc/NetworkManager/system-connections
+            cat > /etc/NetworkManager/system-connections/galera-static.nmconnection <<EOF
+        [connection]
+        id=galera-static
+        type=ethernet
+        interface-name=$IFACE
+        autoconnect=true
+        [ipv4]
+        method=manual
+        addresses=$IP/$MASK
+        gateway=$GW
+        dns=$DNS;
+        [ipv6]
+        method=disabled
+        EOF
+            chmod 600 /etc/NetworkManager/system-connections/galera-static.nmconnection
+            systemctl start NetworkManager 2>/dev/null
+            nmcli connection reload 2>/dev/null
+            nmcli connection up galera-static 2>/dev/null
+          fi
+
+          if command -v netplan >/dev/null 2>&1; then
+            mkdir -p /etc/netplan
+            cat > /etc/netplan/99-galera-static.yaml <<EOF
+        network:
+          version: 2
+          ethernets:
+            $IFACE:
+              dhcp4: false
+              addresses: [$IP/$MASK]
+              routes:
+                - to: default
+                  via: $GW
+              nameservers:
+                addresses: [$DNS]
+        EOF
+            chmod 600 /etc/netplan/99-galera-static.yaml
+            netplan apply 2>/dev/null
+          fi
+
+          if [ -d /etc/network ] || [ -f /etc/network/interfaces ]; then
+            mkdir -p /etc/network/interfaces.d
+            touch /etc/network/interfaces
+            grep -q "source /etc/network/interfaces.d" /etc/network/interfaces 2>/dev/null || \
+              echo "source /etc/network/interfaces.d/*" >> /etc/network/interfaces
+            cat > /etc/network/interfaces.d/99-galera-static <<EOF
+        auto $IFACE
+        iface $IFACE inet static
+            address $IP/$MASK
+            gateway $GW
+            dns-nameservers $DNS
+        EOF
+          fi
+
+          # Always apply live addresses (works on all supported distros)
+          ip addr flush dev "$IFACE" 2>/dev/null
+          ip addr add "$IP/$MASK" dev "$IFACE"
+          ip link set "$IFACE" up
+          ip route replace default via "$GW" 2>/dev/null
+          ip -br a
+        ' 2>&1
+        sleep 2
+        ping -c 2 -W 2 {{ item.ip }} 2>&1 || true
+        echo "FORCE_IP_DONE"
+      args:
+        executable: /bin/bash
+      loop: "{{ galera_vms }}"
+      loop_control:
+        label: "{{ item.name }} -> {{ item.ip }}"
+      register: force_ip
+      changed_when: "'FORCE_IP_DONE' in force_ip.stdout or 'IP_ALREADY_UP' in force_ip.stdout"
+
+    - name: Wait for SSH with progress
+      ansible.builtin.shell: |
+        set -euo pipefail
+        for i in $(seq 1 48); do
+          if timeout 2 bash -c "echo >/dev/tcp/{{ item.ip }}/22" 2>/dev/null; then
+            echo "SSH_OK {{ item.ip }} try=$i"
+            exit 0
+          fi
+          if command -v nc >/dev/null 2>&1 && nc -z -w 2 {{ item.ip }} 22 >/dev/null 2>&1; then
+            echo "SSH_OK {{ item.ip }} (nc) try=$i"
+            exit 0
+          fi
+          echo "waiting SSH {{ item.name }} {{ item.ip }}:22 try=$i/48 ..."
+          sleep 5
+        done
+        echo "SSH_TIMEOUT {{ item.ip }}"
+        exit 1
+      args:
+        executable: /bin/bash
+      loop: "{{ galera_vms }}"
+      loop_control:
+        label: "{{ item.name }} {{ item.ip }}"
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg: >-
+          SSH ports open for:
+          {{ galera_vms | map(attribute='name') | zip(galera_vms | map(attribute='ip')) | list }}
+          (IP via guest-agent; no Cloud-Init ISO)
+
+# Port 22 accepting TCP does not mean sshd can authenticate yet: right after boot
+# it may reject password logins ("Permission denied (publickey,password)").
+# Retry the real authenticated connection before any play that gathers facts.
+- name: Wait for authenticated SSH from the control node
+  hosts: lab_nodes
+  gather_facts: false
+  become: false
+
+  tasks:
+    - name: Wait until root password login succeeds
+      ansible.builtin.wait_for_connection:
+        delay: 5
+        sleep: 5
+        timeout: 300
+
+    - name: Confirm login
+      ansible.builtin.raw: hostname -I
+      register: login_check
+      changed_when: false
+
+    - name: Login OK
+      ansible.builtin.debug:
+        msg: "{{ inventory_hostname }} reachable, addresses: {{ login_check.stdout | trim }}"
+
+# As soon as guests accept password SSH, install the lab pubkey (password stays enabled).
+# Every site-* imports 01 first, so keys are on the VMs before MariaDB install.
+# 02_set_static_ip.yml re-runs the same playbook after IP persistence (idempotent).
+- name: "Deploy lab SSH keys as soon as VMs accept SSH"
+  ansible.builtin.import_playbook: ssh_deploy_keys.yml

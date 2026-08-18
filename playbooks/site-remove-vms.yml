@@ -1,0 +1,129 @@
+---
+# =============================================================================
+# site-remove-vms.yml - graceful shutdown of lab VMs 201-204
+# =============================================================================
+# Stops all lab clones listed in vars/galera_vms.yml (node1-node4).
+# Does NOT destroy the VMs (disks stay). To delete them later:
+#   ansible-playbook playbooks/site-remove-vms.yml -e remove_vms_destroy=true
+#
+#   ansible-playbook playbooks/site-remove-vms.yml
+# =============================================================================
+
+- name: Shutdown lab VMs on Proxmox
+  hosts: proxmox
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../vars/galera_vms.yml
+    - ../group_vars/all.yml
+  vars:
+    # false = only power off; true = qm destroy after stop
+    remove_vms_destroy: false
+    # seconds to wait for graceful shutdown before qm stop
+    remove_vms_shutdown_timeout: 90
+
+  tasks:
+    - name: Show plan
+      ansible.builtin.debug:
+        msg: >-
+          Will shut down VMIDs
+          {{ galera_vms | map(attribute='vmid') | list }}
+          (destroy={{ remove_vms_destroy | bool }})
+
+    - name: Graceful shutdown (qm shutdown) or already stopped
+      ansible.builtin.shell: |
+        set -euo pipefail
+        VMID={{ item.vmid }}
+        if ! qm status "$VMID" >/dev/null 2>&1; then
+          echo "MISSING {{ item.name }}/$VMID"
+          exit 0
+        fi
+        status=$(qm status "$VMID" | awk '{print $2}')
+        if [ "$status" = "stopped" ]; then
+          echo "ALREADY_STOPPED {{ item.name }}/$VMID"
+          exit 0
+        fi
+        echo "SHUTDOWN {{ item.name }}/$VMID (was $status)"
+        qm shutdown "$VMID" || true
+        echo "SHUTDOWN_SENT"
+      args:
+        executable: /bin/bash
+      loop: "{{ galera_vms }}"
+      loop_control:
+        label: "{{ item.name }} ({{ item.vmid }})"
+      register: shutdown_out
+      changed_when: "'SHUTDOWN_SENT' in shutdown_out.stdout"
+
+    - name: Wait until stopped (then force stop if needed)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        VMID={{ item.vmid }}
+        TIMEOUT={{ remove_vms_shutdown_timeout | int }}
+        if ! qm status "$VMID" >/dev/null 2>&1; then
+          echo "MISSING"
+          exit 0
+        fi
+        for i in $(seq 1 "$TIMEOUT"); do
+          status=$(qm status "$VMID" | awk '{print $2}')
+          if [ "$status" = "stopped" ]; then
+            echo "STOPPED after ${i}s"
+            exit 0
+          fi
+          sleep 1
+        done
+        echo "FORCE_STOP (still $(qm status "$VMID" | awk '{print $2}') after ${TIMEOUT}s)"
+        qm stop "$VMID" --timeout 30
+        sleep 2
+        status=$(qm status "$VMID" | awk '{print $2}')
+        echo "FINAL_STATUS=$status"
+        [ "$status" = "stopped" ]
+      args:
+        executable: /bin/bash
+      loop: "{{ galera_vms }}"
+      loop_control:
+        label: "{{ item.name }} ({{ item.vmid }})"
+      register: wait_out
+      changed_when: "'FORCE_STOP' in wait_out.stdout"
+
+    - name: Destroy VMs (optional)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        VMID={{ item.vmid }}
+        if ! qm status "$VMID" >/dev/null 2>&1; then
+          echo "MISSING"
+          exit 0
+        fi
+        status=$(qm status "$VMID" | awk '{print $2}')
+        if [ "$status" != "stopped" ]; then
+          qm stop "$VMID" --timeout 30 || true
+        fi
+        qm destroy "$VMID" --purge 1 --destroy-unreferenced-disks 1
+        echo "DESTROYED {{ item.name }}/$VMID"
+      args:
+        executable: /bin/bash
+      loop: "{{ galera_vms }}"
+      loop_control:
+        label: "{{ item.name }} ({{ item.vmid }})"
+      when: remove_vms_destroy | bool
+      register: destroy_out
+      changed_when: "'DESTROYED' in (destroy_out.stdout | default(''))"
+
+    - name: Final status
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if qm status {{ item.vmid }} >/dev/null 2>&1; then
+          echo "{{ item.name }}/{{ item.vmid }}: $(qm status {{ item.vmid }})"
+        else
+          echo "{{ item.name }}/{{ item.vmid }}: gone"
+        fi
+      args:
+        executable: /bin/bash
+      loop: "{{ galera_vms }}"
+      loop_control:
+        label: "{{ item.name }} ({{ item.vmid }})"
+      register: final_status
+      changed_when: false
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg: "{{ final_status.results | map(attribute='stdout') | list }}"

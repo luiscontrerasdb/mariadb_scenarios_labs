@@ -1,0 +1,99 @@
+---
+# Open more connections than max_connections until error 1040.
+# Cleans up background sessions when done.
+#
+#   ansible-playbook playbooks/cl_05_load.yml
+
+- name: Connection load test on node1
+  hosts: node1
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  vars:
+    _hold_count: "{{ [1, (connection_limit_max | int) - 2] | max }}"
+  tasks:
+    - name: Record baseline connection count
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -Nse "SHOW STATUS LIKE 'Threads_connected';"
+        "$CLI" -Nse "SELECT @@max_connections;"
+      args:
+        executable: /bin/bash
+      register: baseline
+      changed_when: false
+
+    - name: Open connections until Too many connections
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mysql || command -v mariadb)
+        export MYSQL_PWD='{{ connection_lab_password }}'
+        USER='{{ connection_lab_user }}'
+        HOLD='{{ _hold_count }}'
+        MAX='{{ connection_limit_max }}'
+
+        cleanup() {
+          pkill -u "$(whoami)" -f "SELECT SLEEP(120)" 2>/dev/null || true
+          wait 2>/dev/null || true
+        }
+        trap cleanup EXIT
+
+        for i in $(seq 1 "${HOLD}"); do
+          "$CLI" -h127.0.0.1 -u"${USER}" --protocol=TCP \
+            -e "SELECT SLEEP(120);" >/dev/null 2>&1 &
+          sleep 0.1
+        done
+        sleep 2
+
+        CONNECTED=$("$CLI" -uroot -p'{{ mariadb_root_password }}' -Nse \
+          "SHOW STATUS LIKE 'Threads_connected';" 2>/dev/null | awk '{print $2}')
+        echo "threads_connected_at_peak=${CONNECTED:-unknown}"
+        echo "background_sessions=${HOLD}"
+
+        set +e
+        ERR=$("$CLI" -h127.0.0.1 -u"${USER}" --protocol=TCP -e "SELECT 1;" 2>&1)
+        RC=$?
+        set -e
+        echo "probe_rc=${RC}"
+        echo "probe_output=${ERR}"
+
+        echo "${ERR}" | grep -qi 'Too many connections' || {
+          echo "FAIL: did not observe Too many connections (max=${MAX})"
+          exit 1
+        }
+        echo "OK observed Too many connections (errno 1040)"
+      args:
+        executable: /bin/bash
+      register: load_test
+      changed_when: true
+
+    - name: Save load test evidence to controller facts file
+      ansible.builtin.set_fact:
+        connection_limit_load_evidence: "{{ load_test.stdout_lines }}"
+      delegate_to: localhost
+      delegate_facts: true
+
+    - name: Load test result
+      ansible.builtin.debug:
+        msg: "{{ load_test.stdout_lines }}"
+
+    - name: Wait for connections to drain after cleanup
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        for i in $(seq 1 20); do
+          CNT=$("$CLI" -Nse "SHOW STATUS LIKE 'Threads_connected';" | awk '{print $2}')
+          echo "try=$i threads_connected=${CNT}"
+          [ "${CNT}" -le 3 ] && exit 0
+          sleep 1
+        done
+        "$CLI" -Nse "SHOW STATUS LIKE 'Threads_connected';"
+      args:
+        executable: /bin/bash
+      register: drain
+      changed_when: false
+
+    - name: Post-cleanup connection count
+      ansible.builtin.debug:
+        msg: "{{ drain.stdout_lines }}"

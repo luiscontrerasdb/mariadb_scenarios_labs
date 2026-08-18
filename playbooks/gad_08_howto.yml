@@ -1,0 +1,13 @@
+---
+- name: How to validate Galera + async DR lab
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  become: false
+  tasks:
+    - debug:
+        msg:
+          - "LAB READY - Galera + async DR on node4 (support architecture)"
+          - "On node1-3: wsrep_cluster_size=3 Synced"
+          - "On node4: SHOW SLAVE STATUS\\G  # Master_Host=node1, IO/SQL=Yes"
+          - "Write on node1, read on node4 demo table galera_async_dr_lab_demo.t"

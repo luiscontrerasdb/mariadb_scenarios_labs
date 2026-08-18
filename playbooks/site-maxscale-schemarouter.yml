@@ -1,0 +1,36 @@
+---
+# =============================================================================
+# site-maxscale-schemarouter.yml - MaxScale schema sharding (Ansible)
+# =============================================================================
+# Topology (4 VMs):
+#   node1 → MaxScale schemarouter (:4010)
+#   node2 → MariaDB shard customer_01  (standalone, no replication)
+#   node3 → MariaDB shard customer_02
+#   node4 → MariaDB shard customer_03
+#
+#   ./run_site_maxscale_schemarouter.sh
+# =============================================================================
+
+- name: "1/8 Clone VMs"
+  ansible.builtin.import_playbook: 01_clone_vms.yml
+
+- name: "2/8 Static IPs"
+  ansible.builtin.import_playbook: 02_set_static_ip.yml
+
+- name: "3/8 Install MariaDB on shard backends"
+  ansible.builtin.import_playbook: sh_03_install_mariadb.yml
+
+- name: "4/8 Install MaxScale"
+  ansible.builtin.import_playbook: sh_03b_install_maxscale.yml
+
+- name: "5/8 Configure shards + schemas + users"
+  ansible.builtin.import_playbook: sh_04_configure_shards.yml
+
+- name: "6/8 Configure MaxScale schemarouter"
+  ansible.builtin.import_playbook: sh_05_configure_maxscale.yml
+
+- name: "7/8 Evidence"
+  ansible.builtin.import_playbook: sh_06_evidence.yml
+
+- name: "8/8 Howto"
+  ansible.builtin.import_playbook: sh_07_howto.yml

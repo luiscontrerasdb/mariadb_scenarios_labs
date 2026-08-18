@@ -1,0 +1,240 @@
+---
+# Configure GTID async replication: node1=primary, node2+node3=replicas.
+#
+#   ansible-playbook playbooks/r3_04_configure_replication.yml
+
+- name: Configure MariaDB primary (node1)
+  hosts: sw_primary
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+
+  tasks:
+    - name: Detect OS
+      ansible.builtin.import_tasks: ../tasks/detect_os.yml
+
+    - name: Set replication config path
+      ansible.builtin.set_fact:
+        repl_cnf_dest: "{{ mariadb_repl_config_path_rhel if galera_is_rhel_family | bool else mariadb_repl_config_path }}"
+
+    - name: Remove leftover Galera / MaxScale DB configs
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ galera_config_path }}"
+        - "{{ galera_config_path_rhel }}"
+        - /etc/mysql/mariadb.conf.d/60-galera.cnf
+        - /etc/my.cnf.d/galera.cnf
+
+    - name: Relax bind-address in default server cnf
+      ansible.builtin.replace:
+        path: "{{ item }}"
+        regexp: '^\s*bind-address\s*=\s*127\.0\.0\.1'
+        replace: 'bind-address = 0.0.0.0'
+      loop:
+        - /etc/mysql/mariadb.conf.d/50-server.cnf
+        - /etc/mysql/mysql.conf.d/mysqld.cnf
+        - /etc/my.cnf.d/server.cnf
+        - /etc/my.cnf
+      failed_when: false
+
+    - name: Ensure config dir
+      ansible.builtin.file:
+        path: "{{ repl_cnf_dest | dirname }}"
+        state: directory
+        mode: "0755"
+
+    - name: Deploy primary replication config
+      ansible.builtin.template:
+        src: ../templates/mariadb-primary.cnf.j2
+        dest: "{{ repl_cnf_dest }}"
+        mode: "0644"
+
+    - name: Restart MariaDB on primary
+      ansible.builtin.service:
+        name: mariadb
+        state: restarted
+        enabled: true
+
+    - name: Wait for MariaDB to accept connections
+      ansible.builtin.wait_for:
+        port: 3306
+        host: 127.0.0.1
+        delay: 2
+        timeout: 60
+
+    - name: Reset primary binlog/GTID state (lab idempotent re-run)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "STOP SLAVE; RESET SLAVE ALL;" || true
+        "$CLI" -e "RESET MASTER;"
+        "$CLI" -Nse "SELECT @@GLOBAL.server_id, @@GLOBAL.gtid_current_pos, @@GLOBAL.gtid_binlog_pos;"
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Create replication user on primary
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" <<SQL
+        CREATE USER IF NOT EXISTS '{{ repl_user }}'@'%' IDENTIFIED BY '{{ repl_password }}';
+        GRANT REPLICATION SLAVE ON *.* TO '{{ repl_user }}'@'%';
+        FLUSH PRIVILEGES;
+        SELECT user, host FROM mysql.user WHERE user='{{ repl_user }}';
+        SHOW MASTER STATUS\G
+        SELECT @@GLOBAL.server_id AS server_id, @@GLOBAL.gtid_current_pos AS gtid_current_pos;
+        SQL
+      args:
+        executable: /bin/bash
+      no_log: true
+      changed_when: true
+
+    - name: Show primary status (sanitized)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "SELECT user,host FROM mysql.user WHERE user='{{ repl_user }}'; SHOW MASTER STATUS; SELECT @@GLOBAL.server_id AS server_id, @@GLOBAL.gtid_current_pos AS gtid;"
+      args:
+        executable: /bin/bash
+      register: primary_show
+      changed_when: false
+
+    - name: Primary ready
+      ansible.builtin.debug:
+        msg: "{{ primary_show.stdout_lines }}"
+
+- name: Configure MariaDB replicas (node2 + node3)
+  hosts: sw_replica
+  gather_facts: true
+  become: false
+  serial: 1
+  vars_files:
+    - ../group_vars/all.yml
+
+  tasks:
+    - name: Detect OS
+      ansible.builtin.import_tasks: ../tasks/detect_os.yml
+
+    - name: Set replication config path
+      ansible.builtin.set_fact:
+        repl_cnf_dest: "{{ mariadb_repl_config_path_rhel if galera_is_rhel_family | bool else mariadb_repl_config_path }}"
+        primary_ip: "{{ hostvars['node1'].ansible_host }}"
+
+    - name: Remove leftover Galera config
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ galera_config_path }}"
+        - "{{ galera_config_path_rhel }}"
+        - /etc/mysql/mariadb.conf.d/60-galera.cnf
+        - /etc/my.cnf.d/galera.cnf
+
+    - name: Relax bind-address in default server cnf
+      ansible.builtin.replace:
+        path: "{{ item }}"
+        regexp: '^\s*bind-address\s*=\s*127\.0\.0\.1'
+        replace: 'bind-address = 0.0.0.0'
+      loop:
+        - /etc/mysql/mariadb.conf.d/50-server.cnf
+        - /etc/mysql/mysql.conf.d/mysqld.cnf
+        - /etc/my.cnf.d/server.cnf
+        - /etc/my.cnf
+      failed_when: false
+
+    - name: Ensure config dir
+      ansible.builtin.file:
+        path: "{{ repl_cnf_dest | dirname }}"
+        state: directory
+        mode: "0755"
+
+    - name: Deploy replica replication config
+      ansible.builtin.template:
+        src: ../templates/mariadb-replica.cnf.j2
+        dest: "{{ repl_cnf_dest }}"
+        mode: "0644"
+
+    - name: Restart MariaDB on replica
+      ansible.builtin.service:
+        name: mariadb
+        state: restarted
+        enabled: true
+
+    - name: Wait for MariaDB to accept connections
+      ansible.builtin.wait_for:
+        port: 3306
+        host: 127.0.0.1
+        delay: 2
+        timeout: 60
+
+    - name: Wipe replica replication + local GTID history (lab re-run safe)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "STOP SLAVE; RESET SLAVE ALL;" || true
+        "$CLI" -e "RESET MASTER;"
+        "$CLI" -e "SET GLOBAL gtid_slave_pos='';"
+        "$CLI" -Nse "SELECT @@GLOBAL.server_id, @@GLOBAL.gtid_current_pos, @@GLOBAL.gtid_slave_pos;"
+      args:
+        executable: /bin/bash
+      changed_when: true
+
+    - name: Configure GTID replication to primary (node1)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" <<SQL
+        CHANGE MASTER TO
+          MASTER_HOST='{{ primary_ip }}',
+          MASTER_PORT=3306,
+          MASTER_USER='{{ repl_user }}',
+          MASTER_PASSWORD='{{ repl_password }}',
+          MASTER_USE_GTID=slave_pos,
+          MASTER_CONNECT_RETRY=10;
+        START SLAVE;
+        SQL
+      args:
+        executable: /bin/bash
+      no_log: true
+      changed_when: true
+
+    - name: Wait until replica IO+SQL are running
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        field() { awk -F': *' '{sub(/^ +/, "", $1)} $1 == v {print $2; exit}' v="$1"; }
+        for i in $(seq 1 30); do
+          ST=$("$CLI" -e 'SHOW SLAVE STATUS\G' 2>/dev/null || true)
+          IO=$(printf '%s\n' "$ST" | field Slave_IO_Running)
+          SQ=$(printf '%s\n' "$ST" | field Slave_SQL_Running)
+          if [ "$IO" = "Yes" ] && [ "$SQ" = "Yes" ]; then
+            echo "{{ inventory_hostname }} Slave_IO_Running=$IO Slave_SQL_Running=$SQ"
+            exit 0
+          fi
+          sleep 2
+        done
+        printf '%s\n' "$ST"
+        exit 1
+      args:
+        executable: /bin/bash
+      register: replica_ready
+      changed_when: false
+
+    - name: Show replica status summary
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e 'SHOW SLAVE STATUS\G' \
+          | grep -E 'Master_Host|Master_User|Slave_IO_Running|Slave_SQL_Running|Seconds_Behind_Master|Using_Gtid|Gtid_IO_Pos|Last_IO_Error|Last_SQL_Error'
+      args:
+        executable: /bin/bash
+      register: replica_status
+      changed_when: false
+
+    - name: Replica ready
+      ansible.builtin.debug:
+        msg: "{{ replica_status.stdout_lines }}"

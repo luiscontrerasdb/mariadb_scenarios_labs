@@ -1,0 +1,37 @@
+---
+- name: Evidence after repair - replication healthy + new write replicates
+  hosts: rr_primary
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "INSERT INTO {{ replica_repair_demo_database }}.t(id,msg) VALUES(3,'after-repair');"
+      args: {executable: /bin/bash}
+
+- name: Row id=3 on replica
+  hosts: rr_replica
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        field() { awk -F': *' '{sub(/^ +/, "", $1)} $1 == v {print $2; exit}' v="$1"; }
+        ST=$("$CLI" -e 'SHOW SLAVE STATUS\G')
+        IO=$(printf '%s\n' "$ST" | field Slave_IO_Running)
+        SQ=$(printf '%s\n' "$ST" | field Slave_SQL_Running)
+        echo "IO=$IO SQL=$SQ"
+        [ "$IO" = "Yes" ] && [ "$SQ" = "Yes" ]
+        for i in $(seq 1 30); do
+          c=$("$CLI" -Nse "SELECT COUNT(*) FROM {{ replica_repair_demo_database }}.t WHERE id=3;" || echo 0)
+          [ "$c" = "1" ] && { echo OK; exit 0; }
+          sleep 1
+        done
+        "$CLI" -e "SELECT * FROM {{ replica_repair_demo_database }}.t;"
+        exit 1
+      args: {executable: /bin/bash}
+      changed_when: false

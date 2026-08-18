@@ -1,0 +1,125 @@
+---
+# Safe MaxScale ops drill with maxctrl (maintenance + drain on replica only).
+#
+#   ansible-playbook playbooks/mxo_06_ops_drill.yml
+
+- name: Seed demo data before ops drill
+  hosts: maxscale
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: CREATE demo table + row via MaxScale RW
+      ansible.builtin.shell: |
+        set -euo pipefail
+        mysql -h127.0.0.1 -P{{ maxscale_rw_port }} \
+          -u{{ maxscale_client_user }} -p'{{ maxscale_client_password }}' \
+          --protocol=TCP --abort-source-on-error <<SQL
+        CREATE DATABASE IF NOT EXISTS \`{{ maxscale_ops_demo_database }}\`;
+        CREATE TABLE IF NOT EXISTS \`{{ maxscale_ops_demo_database }}\`.t_ops (
+          id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+          phase VARCHAR(64) NOT NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB;
+        INSERT INTO \`{{ maxscale_ops_demo_database }}\`.t_ops(phase) VALUES('before-ops');
+        SQL
+      args:
+        executable: /bin/bash
+      no_log: true
+      changed_when: true
+
+- name: MaxScale ops drill on node1
+  hosts: maxscale
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Baseline server list
+      ansible.builtin.command: maxctrl list servers
+      register: baseline
+      changed_when: false
+
+    - name: Show baseline
+      ansible.builtin.debug:
+        msg: "{{ baseline.stdout_lines }}"
+
+    - name: "Put replica into maintenance (safe, not the write target)"
+      ansible.builtin.command: maxctrl set server replica maintenance
+      register: set_maint
+      changed_when: true
+
+    - name: List servers during replica maintenance
+      ansible.builtin.shell: |
+        set -euo pipefail
+        OUT=$(maxctrl list servers)
+        printf '%s\n' "$OUT"
+        echo "$OUT" | grep -i replica | grep -Eqi 'Maintenance|Maint' || {
+          echo "WARN: Maintenance not visible in list output (check Status Info column)"
+        }
+      args:
+        executable: /bin/bash
+      register: during_maint
+      changed_when: false
+
+    - name: Maintenance state
+      ansible.builtin.debug:
+        msg: "{{ during_maint.stdout_lines }}"
+
+    - name: RW still accepts writes while replica is in maintenance
+      ansible.builtin.shell: |
+        set -euo pipefail
+        mysql -h127.0.0.1 -P{{ maxscale_rw_port }} \
+          -u{{ maxscale_client_user }} -p'{{ maxscale_client_password }}' \
+          --protocol=TCP --abort-source-on-error -e \
+          "INSERT INTO {{ maxscale_ops_demo_database }}.t_ops(phase) VALUES('replica-in-maintenance');"
+      args:
+        executable: /bin/bash
+      no_log: true
+      register: rw_during_maint
+      changed_when: true
+
+    - name: Clear replica maintenance
+      ansible.builtin.command: maxctrl clear server replica maintenance
+      register: clear_maint
+      changed_when: true
+
+    - name: List servers after clearing maintenance
+      ansible.builtin.command: maxctrl list servers
+      register: after_clear
+      changed_when: false
+
+    - name: After maintenance cleared
+      ansible.builtin.debug:
+        msg: "{{ after_clear.stdout_lines }}"
+
+    - name: "Put replica into drain (graceful, no new connections)"
+      ansible.builtin.command: maxctrl set server replica drain
+      register: set_drain
+      changed_when: true
+
+    - name: List servers during replica drain
+      ansible.builtin.command: maxctrl list servers
+      register: during_drain
+      changed_when: false
+
+    - name: Drain state
+      ansible.builtin.debug:
+        msg: "{{ during_drain.stdout_lines }}"
+
+    - name: Clear replica drain
+      ansible.builtin.command: maxctrl clear server replica drain
+      register: clear_drain
+      changed_when: true
+
+    - name: Final server list (all states cleared)
+      ansible.builtin.command: maxctrl list servers
+      register: final_list
+      changed_when: false
+
+    - name: Ops drill complete
+      ansible.builtin.debug:
+        msg:
+          - "Ops drill finished: replica maintenance -> clear -> drain -> clear"
+          - "{{ final_list.stdout_lines }}"

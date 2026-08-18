@@ -1,0 +1,15 @@
+---
+- name: How to validate Galera + MaxScale
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Next steps
+      ansible.builtin.debug:
+        msg:
+          - "LAB READY - Galera (node1-3) + MaxScale on node4"
+          - "MaxScale RW :4006 / RO :4008 on 192.168.8.154"
+          - "ssh root@192.168.8.154 - maxctrl list servers"
+          - "mysql -h127.0.0.1 -P4006 -umaxuser -p'MaxUserLab2026!' -e 'SELECT 1;'"
+          - "On any Galera node: SHOW STATUS LIKE 'wsrep_cluster_size';"

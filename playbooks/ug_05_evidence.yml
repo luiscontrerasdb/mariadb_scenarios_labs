@@ -1,0 +1,33 @@
+---
+- name: Prove grants - ro SELECT ok, ro INSERT denied, rw INSERT ok
+  hosts: ug_primary
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -u"{{ users_grants_app_ro }}" -p'{{ users_grants_app_ro_password }}' \
+          -e "SHOW GRANTS FOR CURRENT_USER();"
+        "$CLI" -u"{{ users_grants_app_rw }}" -p'{{ users_grants_app_rw_password }}' \
+          -e "SHOW GRANTS FOR CURRENT_USER();"
+        "$CLI" -u"{{ users_grants_app_ro }}" -p'{{ users_grants_app_ro_password }}' \
+          -Nse "SELECT COUNT(*) FROM {{ users_grants_demo_database }}.t;"
+        if "$CLI" -u"{{ users_grants_app_ro }}" -p'{{ users_grants_app_ro_password }}' \
+          -e "INSERT INTO {{ users_grants_demo_database }}.t(msg) VALUES('ro-should-fail');" 2>/dev/null; then
+          echo "RO_INSERT_UNEXPECTED"
+          exit 1
+        fi
+        echo "RO_INSERT_DENIED_OK"
+        "$CLI" -u"{{ users_grants_app_rw }}" -p'{{ users_grants_app_rw_password }}' \
+          -e "INSERT INTO {{ users_grants_demo_database }}.t(msg) VALUES('rw-ok');"
+        c=$("$CLI" -u"{{ users_grants_app_ro }}" -p'{{ users_grants_app_ro_password }}' \
+          -Nse "SELECT COUNT(*) FROM {{ users_grants_demo_database }}.t WHERE msg='rw-ok';")
+        [ "$c" = "1" ] && echo OK
+      args: {executable: /bin/bash}
+      register: ev
+      changed_when: false
+      no_log: true
+
+    - debug: {msg: "{{ ev.stdout_lines }}"}

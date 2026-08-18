@@ -1,0 +1,51 @@
+# MaxScale - schemarouter (schema sharding)
+# node1 = MaxScale; node2/3/4 = independent MariaDB shards (no replication)
+# Each shard owns a unique customer_* schema; ignore_tables_regex hides shared system dupes
+
+[maxscale]
+threads = auto
+admin_host = 0.0.0.0
+admin_port = 8989
+admin_secure_gui = false
+
+[shard1]
+type = server
+address = {{ hostvars['node2'].ansible_host }}
+port = 3306
+protocol = MariaDBBackend
+
+[shard2]
+type = server
+address = {{ hostvars['node3'].ansible_host }}
+port = 3306
+protocol = MariaDBBackend
+
+[shard3]
+type = server
+address = {{ hostvars['node4'].ansible_host }}
+port = 3306
+protocol = MariaDBBackend
+
+# galeramon is fine for schemarouter: only Running vs Down matters
+[Shard-Monitor]
+type = monitor
+module = galeramon
+servers = shard1,shard2,shard3
+user = {{ maxscale_monitor_user }}
+password = {{ maxscale_monitor_password }}
+monitor_interval = 2000ms
+
+[Schema-Router-Service]
+type = service
+router = schemarouter
+servers = shard1,shard2,shard3
+user = {{ maxscale_client_user }}
+password = {{ maxscale_client_password }}
+# Shared/system schemas exist on every shard - ignore duplicate-table warnings
+ignore_tables_regex = .*
+
+[Schema-Router-Listener]
+type = listener
+service = Schema-Router-Service
+protocol = MariaDBClient
+port = {{ maxscale_shard_port }}

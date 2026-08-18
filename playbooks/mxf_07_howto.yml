@@ -1,0 +1,58 @@
+---
+# Final how-to: validate MaxScale filters lab.
+#
+#   ansible-playbook playbooks/mxf_07_howto.yml
+
+- name: "How to validate (cheat sheet)"
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  vars:
+    mx_ip: "{{ hostvars['node1'].ansible_host | default('192.168.8.151') }}"
+    pri_ip: "{{ hostvars['node2'].ansible_host | default('192.168.8.152') }}"
+    rep_ip: "{{ hostvars['node3'].ansible_host | default('192.168.8.153') }}"
+  tasks:
+    - name: Print validation guide
+      ansible.builtin.debug:
+        msg:
+          - "================================================================"
+          - " LAB READY - MaxScale filters (hintfilter + regexfilter)"
+          - "================================================================"
+          - " Topology:"
+          - "   node1 {{ mx_ip }}  -> MaxScale  (RW :{{ maxscale_rw_port }}, RO :{{ maxscale_ro_port }})"
+          - "   node2 {{ pri_ip }}  -> MariaDB PRIMARY"
+          - "   node3 {{ rep_ip }}  -> MariaDB REPLICA"
+          - ""
+          - " 1) Confirm filters are attached to Read-Write-Service"
+          - "    ssh root@{{ mx_ip }}"
+          - "    maxctrl list services"
+          - "    maxctrl list filters"
+          - "    grep -E 'filters|HintFilter|LegacyTypeFilter' {{ maxscale_config_path }}"
+          - ""
+          - " 2) Test regexfilter (TYPE= rewritten to ENGINE=)"
+          - "    mysql -h{{ mx_ip }} -P{{ maxscale_rw_port }} -u{{ maxscale_client_user }} -p'{{ maxscale_client_password }}' \\"
+          - "      -e \"CREATE DATABASE IF NOT EXISTS {{ maxscale_filters_demo_database }};"
+          - "         DROP TABLE IF EXISTS {{ maxscale_filters_demo_database }}.t_test;"
+          - "         CREATE TABLE {{ maxscale_filters_demo_database }}.t_test(id INT) TYPE=InnoDB;"
+          - "         SHOW CREATE TABLE {{ maxscale_filters_demo_database }}.t_test\\G\""
+          - "    # Expect ENGINE=InnoDB in output, not TYPE="
+          - ""
+          - " 3) Test hintfilter (force read on primary)"
+          - "    mysql -h{{ mx_ip }} -P{{ maxscale_rw_port }} -u{{ maxscale_client_user }} -p'{{ maxscale_client_password }}' \\"
+          - "      -e \"SELECT @@server_id, @@hostname; -- maxscale route to master\""
+          - "    # Expect server_id={{ hostvars['node2'].mariadb_server_id | default(mariadb_primary_server_id) }} (primary)"
+          - ""
+          - " 4) Compare with RO listener (prefers replica)"
+          - "    mysql -h{{ mx_ip }} -P{{ maxscale_ro_port }} -u{{ maxscale_client_user }} -p'{{ maxscale_client_password }}' \\"
+          - "      -e \"SELECT @@server_id, @@hostname;\""
+          - "    # Expect server_id={{ hostvars['node3'].mariadb_server_id | default(mariadb_replica_server_id) }} when replica healthy"
+          - ""
+          - " Re-run evidence only:"
+          - "   ansible-playbook playbooks/mxf_06_evidence.yml"
+          - ""
+          - " Note: re-running site-maxscale-filters without deleting VMs is OK."
+          - " ms_04 resets GTID state on primary/replica for idempotent re-runs."
+          - "================================================================"

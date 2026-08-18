@@ -1,0 +1,32 @@
+---
+# =============================================================================
+# site-connection-limits.yml (AD) - MariaDB max_connections lab
+# =============================================================================
+# Topology: node1 standalone MariaDB (node2/node3 cloned but unused)
+#
+# Demonstrates hitting max_connections and capturing "Too many connections"
+#
+# Logging:
+#   ./run_site_connection_limits.sh
+# =============================================================================
+
+- name: "1/7 Clone, start, force IP via guest-agent, wait SSH"
+  ansible.builtin.import_playbook: 01_clone_vms.yml
+
+- name: "2/7 Persist static IP (ifupdown / netplan / NetworkManager)"
+  ansible.builtin.import_playbook: 02_set_static_ip.yml
+
+- name: "3/7 Install MariaDB on node1"
+  ansible.builtin.import_playbook: cl_03_install.yml
+
+- name: "4/7 Set max_connections + create load user"
+  ansible.builtin.import_playbook: cl_04_configure.yml
+
+- name: "5/7 Open connections until limit exceeded"
+  ansible.builtin.import_playbook: cl_05_load.yml
+
+- name: "6/7 Evidence summary"
+  ansible.builtin.import_playbook: cl_06_evidence.yml
+
+- name: "7/7 How to validate (commands cheat sheet)"
+  ansible.builtin.import_playbook: cl_07_howto.yml

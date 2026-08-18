@@ -1,0 +1,61 @@
+---
+- name: Create demo database and least-privilege users (roles when supported)
+  hosts: ug_primary
+  gather_facts: true
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - import_tasks: ../tasks/detect_os.yml
+    - set_fact:
+        standalone_cnf: "{{ mariadb_repl_config_path_rhel if galera_is_rhel_family | bool else mariadb_repl_config_path }}"
+    - file: {path: "{{ item }}", state: absent}
+      loop: ["{{ galera_config_path }}", "{{ galera_config_path_rhel }}"]
+    - file: {path: "{{ standalone_cnf | dirname }}", state: directory, mode: "0755"}
+    - template: {src: ../templates/mariadb-standalone.cnf.j2, dest: "{{ standalone_cnf }}", mode: "0644"}
+    - service: {name: mariadb, state: restarted, enabled: true}
+    - wait_for: {port: 3306, host: 127.0.0.1, delay: 2, timeout: 60}
+    - shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        ROLES_OK=0
+        if "$CLI" -e "CREATE ROLE IF NOT EXISTS app_ro_role, app_rw_role;" 2>/dev/null; then
+          ROLES_OK=1
+        fi
+        "$CLI" <<SQL
+        CREATE DATABASE IF NOT EXISTS {{ users_grants_demo_database }};
+        USE {{ users_grants_demo_database }};
+        CREATE TABLE IF NOT EXISTS t(
+          id INT PRIMARY KEY AUTO_INCREMENT,
+          msg VARCHAR(64)
+        );
+        INSERT INTO t(msg) VALUES('seed-row')
+          ON DUPLICATE KEY UPDATE msg=msg;
+        CREATE USER IF NOT EXISTS '{{ users_grants_app_ro }}'@'%' IDENTIFIED BY '{{ users_grants_app_ro_password }}';
+        CREATE USER IF NOT EXISTS '{{ users_grants_app_rw }}'@'%' IDENTIFIED BY '{{ users_grants_app_rw_password }}';
+        CREATE USER IF NOT EXISTS '{{ users_grants_zbx_monitor }}'@'%' IDENTIFIED BY '{{ users_grants_zbx_monitor_password }}';
+        SQL
+        if [ "$ROLES_OK" -eq 1 ]; then
+          "$CLI" <<SQL
+        GRANT SELECT ON {{ users_grants_demo_database }}.* TO app_ro_role;
+        GRANT SELECT, INSERT, UPDATE, DELETE, CREATE, DROP, INDEX, ALTER,
+              CREATE TEMPORARY TABLES, LOCK TABLES ON {{ users_grants_demo_database }}.* TO app_rw_role;
+        GRANT app_ro_role TO '{{ users_grants_app_ro }}'@'%';
+        GRANT app_rw_role TO '{{ users_grants_app_rw }}'@'%';
+        SET DEFAULT ROLE app_ro_role FOR '{{ users_grants_app_ro }}'@'%';
+        SET DEFAULT ROLE app_rw_role FOR '{{ users_grants_app_rw }}'@'%';
+        SQL
+        else
+          "$CLI" <<SQL
+        GRANT SELECT ON {{ users_grants_demo_database }}.* TO '{{ users_grants_app_ro }}'@'%';
+        GRANT SELECT, INSERT, UPDATE, DELETE ON {{ users_grants_demo_database }}.* TO '{{ users_grants_app_rw }}'@'%';
+        SQL
+        fi
+        "$CLI" <<SQL
+        GRANT REPLICATION CLIENT, PROCESS, SHOW DATABASES ON *.* TO '{{ users_grants_zbx_monitor }}'@'%';
+        GRANT SELECT ON performance_schema.* TO '{{ users_grants_zbx_monitor }}'@'%';
+        GRANT SELECT ON information_schema.* TO '{{ users_grants_zbx_monitor }}'@'%';
+        FLUSH PRIVILEGES;
+        SQL
+        echo "GRANTS_OK roles=${ROLES_OK}"
+      args: {executable: /bin/bash}
+      no_log: true

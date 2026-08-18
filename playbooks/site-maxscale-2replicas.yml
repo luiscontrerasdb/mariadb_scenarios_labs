@@ -1,0 +1,17 @@
+---
+# =============================================================================
+# MaxScale (node1) + primary (node2) + 2 replicas (node3 + node4)
+# =============================================================================
+# Requires four VMs (201-204). Scenarios are mutually exclusive - reset between sites.
+#
+#   ./run_site_maxscale_2replicas.sh
+# =============================================================================
+
+- import_playbook: 01_clone_vms.yml
+- import_playbook: 02_set_static_ip.yml
+- import_playbook: mx2_03_install_mariadb.yml
+- import_playbook: mx2_03b_install_maxscale.yml
+- import_playbook: mx2_04_configure_repl.yml
+- import_playbook: mx2_05_configure_maxscale.yml
+- import_playbook: mx2_06_evidence.yml
+- import_playbook: mx2_07_howto.yml

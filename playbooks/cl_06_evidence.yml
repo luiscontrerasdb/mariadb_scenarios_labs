@@ -1,0 +1,62 @@
+---
+# Evidence summary for connection limits lab.
+#
+#   ansible-playbook playbooks/cl_06_evidence.yml
+
+- name: Connection limits evidence on node1
+  hosts: node1
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Collect MariaDB connection metrics
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        echo "=== settings ==="
+        "$CLI" -Nse "SELECT @@max_connections AS max_connections, @@max_user_connections AS max_user_connections;"
+        echo "=== status ==="
+        "$CLI" -e "SHOW STATUS LIKE 'Max_used_connections';"
+        "$CLI" -e "SHOW STATUS LIKE 'Threads_connected';"
+        "$CLI" -e "SHOW STATUS LIKE 'Connection_errors_max_connections';"
+        echo "=== processlist (first 10 rows) ==="
+        "$CLI" -e "SHOW PROCESSLIST;" | head -n 12
+      args:
+        executable: /bin/bash
+      register: metrics
+      changed_when: false
+
+    - name: Verify new connections accepted after load test
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mysql || command -v mariadb)
+        export MYSQL_PWD='{{ connection_lab_password }}'
+        "$CLI" -h127.0.0.1 -u{{ connection_lab_user }} --protocol=TCP \
+          -e "SELECT 'connection_ok' AS status, @@max_connections AS max_conn;"
+      args:
+        executable: /bin/bash
+      register: probe
+      changed_when: false
+
+    - name: Assert Max_used_connections is reported
+      ansible.builtin.assert:
+        that:
+          - "'Max_used_connections' in metrics.stdout"
+        fail_msg: "Could not read Max_used_connections from status output"
+
+    - name: Evidence summary
+      ansible.builtin.debug:
+        msg:
+          - "================================================================"
+          - " CONNECTION LIMITS LAB EVIDENCE"
+          - "================================================================"
+          - " Configured max_connections: {{ connection_limit_max }}"
+          - " Load user: {{ connection_lab_user }}"
+          - ""
+          - "{{ metrics.stdout_lines }}"
+          - ""
+          - " Post-load probe: {{ probe.stdout_lines }}"
+          - ""
+          - " Expected during cl_05_load: ERROR 1040 (HY000): Too many connections"
+          - "================================================================"

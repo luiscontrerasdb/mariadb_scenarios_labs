@@ -1,0 +1,45 @@
+---
+- name: Configure node4 as async replica of Galera node1
+  hosts: gad_dr
+  gather_facts: true
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - import_tasks: ../tasks/detect_os.yml
+    - set_fact:
+        repl_cnf_dest: "{{ mariadb_repl_config_path_rhel if galera_is_rhel_family | bool else mariadb_repl_config_path }}"
+        primary_ip: "{{ hostvars['node1'].ansible_host }}"
+    - file: {path: "{{ item }}", state: absent}
+      loop: ["{{ galera_config_path }}", "{{ galera_config_path_rhel }}"]
+    - file: {path: "{{ repl_cnf_dest | dirname }}", state: directory, mode: "0755"}
+    - template: {src: ../templates/mariadb-replica.cnf.j2, dest: "{{ repl_cnf_dest }}", mode: "0644"}
+    - service: {name: mariadb, state: restarted, enabled: true}
+    - wait_for: {port: 3306, host: 127.0.0.1, delay: 2, timeout: 60}
+    - shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        # Empty gtid_slave_pos → replica requests all events from primary (same pattern as rr_04)
+        "$CLI" -e "STOP SLAVE; RESET SLAVE ALL;" || true
+        "$CLI" -e "RESET MASTER; SET GLOBAL gtid_slave_pos='';"
+        "$CLI" <<SQL
+        CHANGE MASTER TO MASTER_HOST='{{ primary_ip }}', MASTER_PORT=3306,
+          MASTER_USER='{{ repl_user }}', MASTER_PASSWORD='{{ repl_password }}',
+          MASTER_USE_GTID=slave_pos;
+        START SLAVE;
+        SQL
+      args: {executable: /bin/bash}
+      no_log: true
+    - shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        field() { awk -F': *' '{sub(/^ +/, "", $1)} $1 == v {print $2; exit}' v="$1"; }
+        for i in $(seq 1 45); do
+          ST=$("$CLI" -e 'SHOW SLAVE STATUS\G' 2>/dev/null || true)
+          IO=$(printf '%s\n' "$ST" | field Slave_IO_Running)
+          SQ=$(printf '%s\n' "$ST" | field Slave_SQL_Running)
+          echo "try=$i IO=$IO SQL=$SQ"
+          if [ "$IO" = "Yes" ] && [ "$SQ" = "Yes" ]; then echo OK; exit 0; fi
+          sleep 2
+        done
+        printf '%s\n' "$ST"; exit 1
+      args: {executable: /bin/bash}

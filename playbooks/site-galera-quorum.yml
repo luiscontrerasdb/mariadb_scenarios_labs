@@ -1,0 +1,36 @@
+---
+# =============================================================================
+# site-galera-quorum.yml (U) - lose quorum and bootstrap recovery
+# =============================================================================
+# Self-contained. Installs Galera, seeds demo data, stops node2+node3 to break
+# quorum on node1, bootstraps node1, rejoins joiners, verifies CRUD again.
+#
+#   ansible-playbook playbooks/site-galera-quorum.yml
+# =============================================================================
+
+- name: "1/9 Clone VMs"
+  ansible.builtin.import_playbook: 01_clone_vms.yml
+
+- name: "2/9 Static IPs"
+  ansible.builtin.import_playbook: 02_set_static_ip.yml
+
+- name: "3/9 MES + Galera packages"
+  ansible.builtin.import_playbook: 03_mariadb_enterprise_repo.yml
+
+- name: "4/9 Configure and bootstrap Galera"
+  ansible.builtin.import_playbook: 04_configure_galera.yml
+
+- name: "5/9 Baseline evidence"
+  ansible.builtin.import_playbook: 05_galera_evidence_crud.yml
+
+- name: "6/9 Lose quorum (stop node2 and node3)"
+  ansible.builtin.import_playbook: gq_06_lose_quorum.yml
+
+- name: "7/9 Bootstrap node1 and rejoin cluster"
+  ansible.builtin.import_playbook: gq_07_bootstrap.yml
+
+- name: "8/9 Evidence after recovery"
+  ansible.builtin.import_playbook: gq_08_evidence.yml
+
+- name: "9/9 How to validate"
+  ansible.builtin.import_playbook: gq_09_howto.yml

@@ -1,0 +1,12 @@
+---
+- name: Install MariaDB on pitr_nodes
+  hosts: pitr_nodes
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+    - ../vars/packages.yml
+  tasks:
+    - assert: {that: mariadb_enterprise_token | length > 0}
+    - import_tasks: ../tasks/detect_os.yml
+    - import_tasks: ../tasks/install_mariadb_server.yml

@@ -1,0 +1,17 @@
+---
+# =============================================================================
+# Galera (node1-3) + MaxScale on node4 (galeramon + readwritesplit)
+# =============================================================================
+# Requires four VMs (201-204). Scenarios are mutually exclusive - reset between sites.
+#
+#   ./run_site_galera_maxscale.sh
+# =============================================================================
+
+- import_playbook: 01_clone_vms.yml
+- import_playbook: 02_set_static_ip.yml
+- import_playbook: 03_mariadb_enterprise_repo.yml
+- import_playbook: 04_configure_galera.yml
+- import_playbook: gm_05_install_maxscale.yml
+- import_playbook: gm_06_users_and_maxscale.yml
+- import_playbook: gm_07_evidence.yml
+- import_playbook: gm_08_howto.yml

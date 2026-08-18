@@ -1,0 +1,83 @@
+---
+# Upgrade MaxScale only (MariaDB backend stays on current series)
+
+- name: Assert MaxScale FROM != TO
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Require distinct MaxScale versions
+      ansible.builtin.assert:
+        that:
+          - upgrade_maxscale_from_version | length > 0
+          - upgrade_maxscale_to_version | length > 0
+          - upgrade_maxscale_from_version != upgrade_maxscale_to_version
+        fail_msg: >-
+          Set distinct UPGRADE_MAXSCALE_FROM / UPGRADE_MAXSCALE_TO
+          (got from={{ upgrade_maxscale_from_version }} to={{ upgrade_maxscale_to_version }})
+
+- name: Upgrade MaxScale package on maxscale host
+  hosts: maxscale
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+    - ../vars/packages.yml
+  vars:
+    upgrade_target_maxscale_version: "{{ upgrade_maxscale_to_version }}"
+  tasks:
+    - name: Detect OS
+      ansible.builtin.import_tasks: ../tasks/detect_os.yml
+
+    - name: Upgrade MaxScale to target series
+      ansible.builtin.import_tasks: ../tasks/upgrade_maxscale_packages.yml
+
+    - name: maxctrl list servers after upgrade
+      ansible.builtin.shell: |
+        set -euo pipefail
+        for i in $(seq 1 45); do
+          OUT=$(maxctrl list servers 2>/dev/null || true)
+          echo "$OUT" | grep -Eqi 'Write|Master' || { sleep 2; continue; }
+          echo "$OUT" | grep -Eqi 'Read|Slave' || { sleep 2; continue; }
+          printf '%s\n' "$OUT"
+          exit 0
+        done
+        maxctrl list servers || true
+        exit 1
+      args:
+        executable: /bin/bash
+      register: mx_srv
+      changed_when: false
+
+    - name: Show servers
+      ansible.builtin.debug:
+        msg: "{{ mx_srv.stdout_lines }}"
+
+- name: CRUD via MaxScale after upgrade
+  hosts: maxscale
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Write via RW listener
+      ansible.builtin.shell: |
+        set -euo pipefail
+        mysql -h127.0.0.1 -P{{ maxscale_rw_port }} \
+          -u{{ maxscale_client_user }} -p'{{ maxscale_client_password }}' <<SQL
+        CREATE DATABASE IF NOT EXISTS {{ upgrade_demo_database }};
+        USE {{ upgrade_demo_database }};
+        CREATE TABLE IF NOT EXISTS t_mx_upg (
+          id INT PRIMARY KEY AUTO_INCREMENT,
+          msg VARCHAR(64),
+          created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        );
+        INSERT INTO t_mx_upg(msg) VALUES('after-maxscale-upgrade');
+        SELECT * FROM t_mx_upg ORDER BY id DESC LIMIT 3;
+        SQL
+      args:
+        executable: /bin/bash
+      no_log: true

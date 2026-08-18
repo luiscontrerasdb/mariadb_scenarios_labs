@@ -1,0 +1,20 @@
+---
+- name: How to validate MaxScale schemarouter lab
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Cheat sheet
+      ansible.builtin.debug:
+        msg:
+          - "LAB READY - MaxScale schemarouter / schema sharding (Ansible)"
+          - "MaxScale on node1 port :{{ maxscale_shard_port }}"
+          - "Shards: node2=customer_01 node3=customer_02 node4=customer_03"
+          - "ssh root@192.168.8.151 - maxctrl list servers; maxctrl list services"
+          - "mysql -h127.0.0.1 -P{{ maxscale_shard_port }} -umaxuser -p'…' -e 'SHOW DATABASES;'"
+          - "USE customer_01; SELECT @@server_id;  # expect 2"
+          - "USE customer_02; SELECT @@server_id;  # expect 3"
+          - "USE customer_03; SELECT @@server_id;  # expect 4"

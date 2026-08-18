@@ -1,0 +1,93 @@
+---
+# Logical dump → more writes → DROP → restore dump → mysqlbinlog replay to before DROP
+
+- name: PITR drill on primary
+  hosts: pitr_primary
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - name: Take dump and record binlog coordinates
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        DUMP={{ pitr_lab_dir }}/base.sql
+        META={{ pitr_lab_dir }}/coords.txt
+        # Flush logs so dump aligns cleanly with a new binlog file start when possible
+        "$CLI" -e "FLUSH TABLES WITH READ LOCK; FLUSH LOGS;"
+        # Capture current master status after flush
+        "$CLI" -e "SHOW MASTER STATUS\G" > "{{ pitr_lab_dir }}/master_after_flush.txt"
+        FILE=$("$CLI" -Nse "SHOW MASTER STATUS" | awk '{print $1}')
+        POS=$("$CLI" -Nse "SHOW MASTER STATUS" | awk '{print $2}')
+        echo "FILE=${FILE}" > "$META"
+        echo "POS=${POS}" >> "$META"
+        mysqldump --single-transaction --routines --triggers \
+          {{ pitr_demo_database }} > "$DUMP"
+        "$CLI" -e "UNLOCK TABLES;"
+        echo "DUMP_OK file=$FILE pos=$POS"
+        cat "$META"
+      args:
+        executable: /bin/bash
+      register: dump
+
+    - name: More writes after dump (should be recovered via binlog)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "INSERT INTO {{ pitr_demo_database }}.t(msg) VALUES('row-4'),('row-5');"
+        # Record position just before the accidental DROP
+        "$CLI" -e "SHOW MASTER STATUS\G" > "{{ pitr_lab_dir }}/master_before_drop.txt"
+        FILE=$("$CLI" -Nse "SHOW MASTER STATUS" | awk '{print $1}')
+        POS=$("$CLI" -Nse "SHOW MASTER STATUS" | awk '{print $2}')
+        echo "FILE=${FILE}" > "{{ pitr_lab_dir }}/before_drop.txt"
+        echo "POS=${POS}" >> "{{ pitr_lab_dir }}/before_drop.txt"
+        echo "BEFORE_DROP file=$FILE pos=$POS"
+      args:
+        executable: /bin/bash
+
+    - name: Accidental DROP TABLE
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "DROP TABLE {{ pitr_demo_database }}.t;"
+        echo "DROPPED"
+      args:
+        executable: /bin/bash
+
+    - name: Restore dump then replay binlog until before DROP
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        # shellcheck disable=SC1091
+        source "{{ pitr_lab_dir }}/coords.txt"
+        source "{{ pitr_lab_dir }}/before_drop.txt"
+        START_FILE="$FILE"
+        # coords.txt FILE/POS = start after dump; before_drop has end stop position
+        # Re-read carefully: coords from dump step, before_drop stop
+        START_FILE=$(awk -F= '/^FILE=/{print $2}' "{{ pitr_lab_dir }}/coords.txt")
+        START_POS=$(awk -F= '/^POS=/{print $2}' "{{ pitr_lab_dir }}/coords.txt")
+        STOP_FILE=$(awk -F= '/^FILE=/{print $2}' "{{ pitr_lab_dir }}/before_drop.txt")
+        STOP_POS=$(awk -F= '/^POS=/{print $2}' "{{ pitr_lab_dir }}/before_drop.txt")
+
+        "$CLI" < "{{ pitr_lab_dir }}/base.sql"
+
+        # Locate binlog path
+        BINLOG_DIR=$("$CLI" -Nse "SELECT @@log_bin_basename;" | xargs dirname)
+        # Replay from START to STOP (excludes DROP which is at/after STOP_POS on same file typically)
+        if [ "$START_FILE" = "$STOP_FILE" ]; then
+          mysqlbinlog --start-position="$START_POS" --stop-position="$STOP_POS" \
+            "${BINLOG_DIR}/${START_FILE}" | "$CLI"
+        else
+          # Multi-file: start file from START_POS to end, then intermediate, then stop file to STOP_POS
+          mysqlbinlog --start-position="$START_POS" "${BINLOG_DIR}/${START_FILE}" | "$CLI"
+          mysqlbinlog --stop-position="$STOP_POS" "${BINLOG_DIR}/${STOP_FILE}" | "$CLI"
+        fi
+        echo "PITR_REPLAY_OK start=${START_FILE}:${START_POS} stop=${STOP_FILE}:${STOP_POS}"
+        "$CLI" -e "SELECT id,msg FROM {{ pitr_demo_database }}.t ORDER BY id;"
+      args:
+        executable: /bin/bash
+      register: pitr
+
+    - name: PITR output
+      ansible.builtin.debug:
+        msg: "{{ pitr.stdout_lines }}"

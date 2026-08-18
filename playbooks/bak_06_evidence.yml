@@ -1,0 +1,24 @@
+---
+- name: New write on primary after rebuild
+  hosts: bak_primary
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - shell: |
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "INSERT INTO {{ backup_demo_database }}.t(msg) VALUES('after-rebuild'); SELECT * FROM {{ backup_demo_database }}.t;"
+- name: Replica has rows
+  hosts: bak_replica
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - shell: |
+        CLI=$(command -v mariadb || command -v mysql)
+        for i in $(seq 1 30); do
+          c=$("$CLI" -Nse "SELECT COUNT(*) FROM {{ backup_demo_database }}.t WHERE msg='after-rebuild';" 2>/dev/null || echo 0)
+          [ "$c" -ge 1 ] && { "$CLI" -e "SELECT * FROM {{ backup_demo_database }}.t;"; exit 0; }
+          sleep 1
+        done
+        exit 1

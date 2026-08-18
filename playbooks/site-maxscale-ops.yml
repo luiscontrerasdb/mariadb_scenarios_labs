@@ -1,0 +1,35 @@
+---
+# =============================================================================
+# site-maxscale-ops.yml (AC) - MaxScale operational drills with maxctrl
+# =============================================================================
+# Topology B: node1 MaxScale, node2 primary, node3 replica
+#
+# Drills: maintenance mode, list servers, drain (replica only), clear states
+#
+# Logging:
+#   ./run_site_maxscale_ops.sh
+# =============================================================================
+
+- name: "1/8 Clone, start, force IP via guest-agent, wait SSH"
+  ansible.builtin.import_playbook: 01_clone_vms.yml
+
+- name: "2/8 Persist static IP (ifupdown / netplan / NetworkManager)"
+  ansible.builtin.import_playbook: 02_set_static_ip.yml
+
+- name: "3/8 MES repo + MariaDB on primary/replica + MaxScale on node1"
+  ansible.builtin.import_playbook: ms_03_install_mariadb_repl.yml
+
+- name: "4/8 GTID async replication (node2 to node3) + MaxScale users"
+  ansible.builtin.import_playbook: ms_04_configure_replication.yml
+
+- name: "5/8 Configure MaxScale (mariadbmon + readwritesplit)"
+  ansible.builtin.import_playbook: ms_05_configure_maxscale.yml
+
+- name: "6/8 Ops drill: maxctrl maintenance / drain / clear"
+  ansible.builtin.import_playbook: mxo_06_ops_drill.yml
+
+- name: "7/8 Evidence: cluster healthy after ops drill"
+  ansible.builtin.import_playbook: mxo_07_evidence.yml
+
+- name: "8/8 How to validate (commands cheat sheet)"
+  ansible.builtin.import_playbook: mxo_08_howto.yml

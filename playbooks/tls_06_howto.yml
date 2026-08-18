@@ -1,0 +1,14 @@
+---
+- name: How to validate MariaDB TLS lab
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - debug:
+        msg:
+          - "LAB READY - MariaDB TLS with self-signed certificates"
+          - "On node1: ls -la {{ tls_ssl_dir }}/"
+          - "On node1: mariadb --ssl --ssl-ca={{ tls_ssl_dir }}/ca.pem -u{{ tls_lab_user }} -p -e \"SHOW STATUS LIKE 'have_ssl';\""
+          - "Root keeps unix_socket auth on localhost (no SSL required for sudo mariadb)"

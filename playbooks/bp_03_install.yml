@@ -1,0 +1,19 @@
+---
+# Install MariaDB Enterprise + mariadb-backup on bp_nodes (node1)
+- name: Install MariaDB on bp_nodes
+  hosts: bp_nodes
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+    - ../vars/packages.yml
+  vars:
+    install_mariadb_backup: true
+  tasks:
+    - name: Require token
+      ansible.builtin.assert:
+        that: mariadb_enterprise_token | length > 0
+    - name: Detect OS
+      ansible.builtin.import_tasks: ../tasks/detect_os.yml
+    - name: Install MariaDB Server
+      ansible.builtin.import_tasks: ../tasks/install_mariadb_server.yml

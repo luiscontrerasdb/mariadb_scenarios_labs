@@ -1,0 +1,91 @@
+---
+# Evidence: schemarouter sends each customer_* schema to its owning shard
+
+- name: "Evidence A - SHOW DATABASES via schemarouter sees all customer schemas"
+  hosts: shard_maxscale
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: List databases through MaxScale
+      ansible.builtin.shell: |
+        set -euo pipefail
+        mysql -h127.0.0.1 -P{{ maxscale_shard_port }} \
+          -u{{ maxscale_client_user }} -p'{{ maxscale_client_password }}' \
+          -e "SHOW DATABASES;"
+      args:
+        executable: /bin/bash
+      no_log: true
+      register: dbs
+      changed_when: false
+
+    - name: Assert customer_01/02/03 visible
+      ansible.builtin.assert:
+        that:
+          - "'customer_01' in dbs.stdout"
+          - "'customer_02' in dbs.stdout"
+          - "'customer_03' in dbs.stdout"
+        fail_msg: "schemarouter did not expose all shard schemas: {{ dbs.stdout }}"
+
+- name: "Evidence B - route each schema and verify server-id"
+  hosts: shard_maxscale
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Insert/select per schema via MaxScale and check @@server_id
+      ansible.builtin.shell: |
+        set -euo pipefail
+        fail=0
+        check_one() {
+          local schema="$1" expect_sid="$2"
+          SID=$(mysql -h127.0.0.1 -P{{ maxscale_shard_port }} \
+            -u{{ maxscale_client_user }} -p'{{ maxscale_client_password }}' \
+            --protocol=TCP --abort-source-on-error -Nse \
+            "USE \`${schema}\`; INSERT INTO {{ shard_demo_table }}(shard_name, payload)
+               VALUES('${schema}', 'via-schemarouter');
+             SELECT @@server_id;")
+          echo "schema=${schema} got_sid=${SID} expect=${expect_sid}"
+          if [ "$SID" != "$expect_sid" ]; then
+            echo "MISROUTE schema=${schema}"
+            fail=1
+          fi
+        }
+        check_one customer_01 {{ hostvars['node2'].mariadb_server_id }}
+        check_one customer_02 {{ hostvars['node3'].mariadb_server_id }}
+        check_one customer_03 {{ hostvars['node4'].mariadb_server_id }}
+        exit $fail
+      args:
+        executable: /bin/bash
+      no_log: true
+      register: route
+      changed_when: true
+
+    - name: Routing OK
+      ansible.builtin.debug:
+        msg: "{{ route.stdout_lines }}"
+
+- name: "Evidence C - each backend only has its own customer schema data"
+  hosts: shard_backend
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Count rows in local shard schema
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        c=$("$CLI" -Nse "SELECT COUNT(*) FROM \`{{ shard_schema }}\`.{{ shard_demo_table }};")
+        echo "{{ inventory_hostname }} {{ shard_schema }} rows=$c"
+        [ "$c" -ge 1 ]
+      args:
+        executable: /bin/bash
+      register: cnt
+      changed_when: false
+
+    - name: Show
+      ansible.builtin.debug:
+        msg: "{{ cnt.stdout }}"

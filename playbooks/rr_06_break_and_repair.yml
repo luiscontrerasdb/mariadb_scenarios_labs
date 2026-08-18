@@ -1,0 +1,99 @@
+---
+# Break replica with a conflicting PK insert (sql_log_bin=0), then repair via GTID skip
+
+- name: Break replica SQL thread
+  hosts: rr_replica
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - name: Insert conflicting row locally (not logged) then let primary collide
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "STOP SLAVE;"
+        "$CLI" -e "SET sql_log_bin=0; INSERT INTO {{ replica_repair_demo_database }}.t(id,msg) VALUES(2,'local-conflict'); SET sql_log_bin=1;"
+        "$CLI" -e "START SLAVE;"
+      args:
+        executable: /bin/bash
+
+- name: Primary inserts same PK id=2 (will break replica SQL)
+  hosts: rr_primary
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - name: INSERT id=2 on primary
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" -e "INSERT INTO {{ replica_repair_demo_database }}.t(id,msg) VALUES(2,'from-primary-conflict');"
+      args:
+        executable: /bin/bash
+
+- name: Confirm replica SQL is broken, then repair
+  hosts: rr_replica
+  gather_facts: false
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - name: Wait until Slave_SQL_Running=No
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        field() { awk -F': *' '{sub(/^ +/, "", $1)} $1 == v {print $2; exit}' v="$1"; }
+        for i in $(seq 1 30); do
+          ST=$("$CLI" -e 'SHOW SLAVE STATUS\G' 2>/dev/null || true)
+          SQ=$(printf '%s\n' "$ST" | field Slave_SQL_Running)
+          echo "try=$i SQL=$SQ"
+          if [ "$SQ" = "No" ]; then
+            printf '%s\n' "$ST" | grep -E 'Last_SQL_Error|Last_Errno' || true
+            echo "BROKEN_OK"
+            exit 0
+          fi
+          sleep 1
+        done
+        exit 1
+      args:
+        executable: /bin/bash
+      register: broken
+      changed_when: false
+
+    - name: Repair - skip conflicting GTID transaction (lab technique)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        # Prefer GTID skip when available; fall back to sql_slave_skip_counter
+        "$CLI" -e "STOP SLAVE;"
+        if "$CLI" -e "SET GLOBAL gtid_slave_pos=@@gtid_binlog_pos;" 2>/dev/null; then
+          true
+        fi
+        # Skip one event (duplicate key from primary)
+        "$CLI" -e "SET GLOBAL sql_slave_skip_counter=1;" 2>/dev/null \
+          || "$CLI" -e "STOP SLAVE; SET GLOBAL sql_slave_skip_counter=1;"
+        "$CLI" -e "START SLAVE;"
+        field() { awk -F': *' '{sub(/^ +/, "", $1)} $1 == v {print $2; exit}' v="$1"; }
+        for i in $(seq 1 45); do
+          ST=$("$CLI" -e 'SHOW SLAVE STATUS\G' 2>/dev/null || true)
+          IO=$(printf '%s\n' "$ST" | field Slave_IO_Running)
+          SQ=$(printf '%s\n' "$ST" | field Slave_SQL_Running)
+          echo "try=$i IO=$IO SQL=$SQ"
+          if [ "$IO" = "Yes" ] && [ "$SQ" = "Yes" ]; then
+            echo "REPAIRED_OK"
+            exit 0
+          fi
+          # If still broken on same error, skip again once
+          if [ "$SQ" = "No" ] && [ "$i" -lt 5 ]; then
+            "$CLI" -e "STOP SLAVE; SET GLOBAL sql_slave_skip_counter=1; START SLAVE;" || true
+          fi
+          sleep 2
+        done
+        "$CLI" -e 'SHOW SLAVE STATUS\G' || true
+        exit 1
+      args:
+        executable: /bin/bash
+      register: repair
+
+    - name: Repair output
+      ansible.builtin.debug:
+        msg: "{{ repair.stdout_lines[-12:] }}"

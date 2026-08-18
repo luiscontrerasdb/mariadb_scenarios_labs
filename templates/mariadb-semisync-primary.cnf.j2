@@ -1,0 +1,12 @@
+# Semi-sync primary
+[mysqld]
+server-id = {{ mariadb_server_id }}
+bind-address = 0.0.0.0
+log_bin = mysql-bin
+binlog_format = ROW
+gtid_strict_mode = ON
+log_slave_updates = ON
+expire_logs_days = 7
+rpl_semi_sync_master_enabled = ON
+rpl_semi_sync_master_timeout = {{ semisync_timeout }}
+rpl_semi_sync_master_wait_point = {{ semisync_wait_point }}

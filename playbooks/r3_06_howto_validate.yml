@@ -1,0 +1,56 @@
+---
+# Final how-to: validate 3-node async replication lab.
+#
+#   ansible-playbook playbooks/r3_06_howto_validate.yml
+
+- name: "How to validate (cheat sheet)"
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  vars:
+    pri_ip: "{{ hostvars['node1'].ansible_host | default('192.168.8.151') }}"
+    r2_ip: "{{ hostvars['node2'].ansible_host | default('192.168.8.152') }}"
+    r3_ip: "{{ hostvars['node3'].ansible_host | default('192.168.8.153') }}"
+  tasks:
+    - name: Print validation guide
+      ansible.builtin.debug:
+        msg:
+          - "================================================================"
+          - " LAB READY - 3-node async replication (1 primary + 2 replicas)"
+          - "================================================================"
+          - " Topology:"
+          - "   node1 {{ pri_ip }}  → PRIMARY (master)   server-id=1"
+          - "   node2 {{ r2_ip }}  → REPLICA (slave)    server-id=2"
+          - "   node3 {{ r3_ip }}  → REPLICA (slave)    server-id=3"
+          - ""
+          - " 1) On each replica - IO/SQL must be Yes"
+          - "    ssh root@{{ r2_ip }}"
+          - "    mariadb -e 'SHOW SLAVE STATUS\\G' | grep -E 'Master_Host|Slave_IO_Running|Slave_SQL_Running|Seconds_Behind|Using_Gtid|Gtid_IO_Pos'"
+          - "    # Expect: Master_Host={{ pri_ip }}  IO=Yes  SQL=Yes"
+          - "    # Repeat on {{ r3_ip }}"
+          - ""
+          - " 2) Write on primary"
+          - "    ssh root@{{ pri_ip }}"
+          - "    mariadb -e \"CREATE DATABASE IF NOT EXISTS check_lab; USE check_lab; CREATE TABLE IF NOT EXISTS t(id INT PRIMARY KEY AUTO_INCREMENT, msg VARCHAR(64)); INSERT INTO t(msg) VALUES('hello from primary'); SELECT * FROM t;\""
+          - ""
+          - " 3) Read on both replicas (async lag ~0)"
+          - "    ssh root@{{ r2_ip }} \"mariadb -e 'SELECT * FROM check_lab.t;'\""
+          - "    ssh root@{{ r3_ip }} \"mariadb -e 'SELECT * FROM check_lab.t;'\""
+          - ""
+          - " 4) Confirm server-id / read_only"
+          - "    mariadb -e 'SELECT @@hostname, @@server_id, @@read_only, @@gtid_current_pos;'"
+          - "    # primary: read_only=0 ; replicas: read_only=1"
+          - ""
+          - " Credentials (lab defaults - see group_vars/all.yml):"
+          - "   MariaDB root : {{ mariadb_root_password }}"
+          - "   Repl user    : {{ repl_user }} / {{ repl_password }}"
+          - ""
+          - " Re-run evidence only:"
+          - "   ansible-playbook playbooks/r3_05_evidence_crud.yml"
+          - ""
+          - " Note: re-running without deleting VMs is OK - r3_04 RESET MASTER"
+          - " on primary + replicas to avoid GTID errno 1950."
+          - "================================================================"

@@ -1,0 +1,143 @@
+---
+# Stop node3 without wiping datadir; write on node1; rejoin and capture IST evidence
+
+- name: Stop MariaDB on node3 (keep datadir)
+  hosts: node3
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Stop MariaDB
+      ansible.builtin.service:
+        name: mariadb
+        state: stopped
+
+    - name: Confirm port 3306 is down
+      ansible.builtin.wait_for:
+        port: 3306
+        host: 127.0.0.1
+        state: stopped
+        timeout: 30
+
+- name: Write IST demo rows on node1 while node3 is down
+  hosts: node1
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: CREATE DATABASE + table + several INSERTs
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        "$CLI" <<SQL
+        CREATE DATABASE IF NOT EXISTS \`{{ ist_demo_database }}\`;
+        CREATE TABLE IF NOT EXISTS {{ ist_demo_database }}.t (
+          id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+          msg VARCHAR(64) NOT NULL,
+          created_at TIMESTAMP NOT NULL DEFAULT CURRENT_TIMESTAMP
+        ) ENGINE=InnoDB;
+        INSERT INTO {{ ist_demo_database }}.t(msg) VALUES
+          ('ist-row-1'),
+          ('ist-row-2'),
+          ('ist-row-3'),
+          ('ist-row-4'),
+          ('ist-row-5');
+        SELECT COUNT(*) AS rows_on_node1 FROM {{ ist_demo_database }}.t;
+        SQL
+      args:
+        executable: /bin/bash
+      register: writes
+      changed_when: true
+
+    - name: Show writes on node1
+      ansible.builtin.debug:
+        msg: "{{ writes.stdout_lines }}"
+
+    - name: Confirm cluster still Primary with size=2
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        size=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_cluster_size';" | awk '{print $2}')
+        state=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_local_state_comment';" | awk '{print $2}')
+        echo "node1 size=$size state=$state"
+        [ "$size" = "2" ] && [ "$state" = "Synced" ]
+      args:
+        executable: /bin/bash
+      changed_when: false
+
+- name: Rejoin node3 and wait for Synced size=3
+  hosts: node3
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Detect OS
+      ansible.builtin.import_tasks: ../tasks/detect_os.yml
+
+    - name: Ensure donor accepts Galera port
+      ansible.builtin.wait_for:
+        host: "{{ hostvars['node1'].galera_node_ip }}"
+        port: 4567
+        timeout: 60
+
+    - name: Start MariaDB (IST or SST rejoin)
+      ansible.builtin.service:
+        name: mariadb
+        state: started
+
+    - name: Wait until Synced and size=3
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        for i in $(seq 1 120); do
+          size=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_cluster_size';" | awk '{print $2}')
+          state=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_local_state_comment';" | awk '{print $2}')
+          echo "try=$i size=$size state=$state"
+          if [ "$size" = "3" ] && [ "$state" = "Synced" ]; then
+            echo "REJOIN_OK"
+            exit 0
+          fi
+          sleep 2
+        done
+        "$CLI" -e "SHOW STATUS LIKE 'wsrep_%';" || true
+        exit 1
+      args:
+        executable: /bin/bash
+      register: rejoin
+      changed_when: "'REJOIN_OK' in rejoin.stdout"
+
+    - name: Capture IST vs SST evidence from error log
+      ansible.builtin.shell: |
+        set -euo pipefail
+        for f in /var/log/mysql/error.log /var/lib/mysql/*.err; do
+          [ -f "$f" ] || continue
+          echo "=== $f (IST/SST markers) ==="
+          grep -Ei 'Incremental State Transfer|IST request|Receiving IST|SST request|State Snapshot Transfer|wsrep_sst' "$f" | tail -20 || true
+        done
+        IST=0
+        SST=0
+        for f in /var/log/mysql/error.log /var/lib/mysql/*.err; do
+          [ -f "$f" ] || continue
+          grep -Eqi 'Incremental State Transfer|IST request|Receiving IST' "$f" && IST=1 || true
+          grep -Eqi 'SST request|State Snapshot Transfer|wsrep_sst' "$f" && SST=1 || true
+        done
+        if [ "$IST" = "1" ]; then
+          echo "TRANSFER_TYPE=IST"
+        elif [ "$SST" = "1" ]; then
+          echo "TRANSFER_TYPE=SST"
+          echo "NOTE=cluster healthy but SST seen; datadir was not wiped so IST was preferred when possible"
+        else
+          echo "TRANSFER_TYPE=unknown"
+          echo "NOTE=cluster healthy; check error log manually for IST/SST markers"
+        fi
+      args:
+        executable: /bin/bash
+      register: transfer_log
+      changed_when: false
+
+    - name: Rejoin and transfer evidence
+      ansible.builtin.debug:
+        msg: "{{ rejoin.stdout_lines[-4:] + transfer_log.stdout_lines }}"

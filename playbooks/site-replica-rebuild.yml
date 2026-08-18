@@ -1,0 +1,40 @@
+---
+# =============================================================================
+# site-replica-rebuild.yml (Y) - production-like replica rebuild (no skip counter)
+# =============================================================================
+# node1=primary, node2=replica. Breaks replica with conflicting PK, then rebuilds
+# from mariadb-backup instead of sql_slave_skip_counter.
+#
+#   ansible-playbook playbooks/site-replica-rebuild.yml
+# =============================================================================
+
+- name: "1/9 Clone VMs"
+  ansible.builtin.import_playbook: 01_clone_vms.yml
+
+- name: "2/9 Static IPs"
+  ansible.builtin.import_playbook: 02_set_static_ip.yml
+
+- name: "3/9 Install MariaDB + mariadb-backup on yrb_nodes"
+  ansible.builtin.import_playbook: yrb_03_install.yml
+
+- name: "4/9 Configure GTID replication"
+  ansible.builtin.import_playbook: rr_04_configure.yml
+  vars:
+    replica_repair_demo_database: "{{ replica_rebuild_demo_database }}"
+
+- name: "5/9 Baseline evidence"
+  ansible.builtin.import_playbook: rr_05_evidence_before.yml
+  vars:
+    replica_repair_demo_database: "{{ replica_rebuild_demo_database }}"
+
+- name: "6/9 Break replica (leave SQL thread stopped)"
+  ansible.builtin.import_playbook: yrb_06_break.yml
+
+- name: "7/9 Rebuild replica from physical backup"
+  ansible.builtin.import_playbook: yrb_07_rebuild.yml
+
+- name: "8/9 Evidence after rebuild"
+  ansible.builtin.import_playbook: yrb_08_evidence.yml
+
+- name: "9/9 How to validate"
+  ansible.builtin.import_playbook: yrb_09_howto.yml

@@ -1,0 +1,75 @@
+---
+# Stop node3, wipe datadir, start again so Galera performs SST from a donor
+
+- name: Force SST on node3
+  hosts: node3
+  gather_facts: true
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Detect OS
+      ansible.builtin.import_tasks: ../tasks/detect_os.yml
+
+    - name: Stop MariaDB on joiner
+      ansible.builtin.service:
+        name: mariadb
+        state: stopped
+
+    - name: Locate datadir
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        # datadir may be unavailable if stopped; use default
+        echo /var/lib/mysql
+      args:
+        executable: /bin/bash
+      register: dd
+      changed_when: false
+
+    - name: Wipe datadir contents (force full SST)
+      ansible.builtin.shell: |
+        set -euo pipefail
+        DD='{{ dd.stdout | trim }}'
+        rm -rf "${DD:?}"/*
+        # Ensure empty dir owned by mysql
+        mkdir -p "$DD"
+        chown -R mysql:mysql "$DD" 2>/dev/null || chown -R mysql:mysql "$DD"
+        echo "WIPED $DD"
+      args:
+        executable: /bin/bash
+      register: wipe
+
+    - name: Show wipe
+      ansible.builtin.debug:
+        msg: "{{ wipe.stdout }}"
+
+    - name: Start MariaDB (triggers SST)
+      ansible.builtin.service:
+        name: mariadb
+        state: started
+
+    - name: Wait until Synced and size=3
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        for i in $(seq 1 120); do
+          size=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_cluster_size';" | awk '{print $2}')
+          state=$("$CLI" -Nse "SHOW STATUS LIKE 'wsrep_local_state_comment';" | awk '{print $2}')
+          echo "try=$i size=$size state=$state"
+          if [ "$size" = "3" ] && [ "$state" = "Synced" ]; then
+            echo "SST_OK"
+            exit 0
+          fi
+          sleep 2
+        done
+        "$CLI" -e "SHOW STATUS LIKE 'wsrep_%';" || true
+        exit 1
+      args:
+        executable: /bin/bash
+      register: sst
+      changed_when: "'SST_OK' in sst.stdout"
+
+    - name: SST result
+      ansible.builtin.debug:
+        msg: "{{ sst.stdout_lines[-8:] }}"

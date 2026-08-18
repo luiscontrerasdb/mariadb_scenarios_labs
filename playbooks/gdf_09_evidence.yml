@@ -1,0 +1,47 @@
+---
+- name: Evidence on promoted DR node4
+  hosts: gad_dr
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: Assert writable primary with seeded + failover rows
+      ansible.builtin.shell: |
+        set -euo pipefail
+        CLI=$(command -v mariadb || command -v mysql)
+        ro=$("$CLI" -Nse "SELECT @@read_only")
+        count=$("$CLI" -Nse "SELECT COUNT(*) FROM {{ gdf_demo_database }}.t")
+        slave_rows=$("$CLI" -Nse "SHOW SLAVE STATUS" | wc -l)
+        echo "read_only=$ro row_count=$count slave_status_lines=$slave_rows"
+        [ "$ro" = "0" ]
+        [ "$count" -ge 3 ]
+        [ "$slave_rows" = "0" ]
+        "$CLI" -e "SELECT id, msg FROM {{ gdf_demo_database }}.t ORDER BY id;"
+      args:
+        executable: /bin/bash
+      register: dr_ev
+      changed_when: false
+
+    - name: Show DR evidence
+      ansible.builtin.debug:
+        msg: "{{ dr_ev.stdout_lines }}"
+
+- name: Confirm Galera members are down
+  hosts: galera
+  gather_facts: false
+  become: false
+  vars_files:
+    - ../group_vars/all.yml
+  tasks:
+    - name: MariaDB should be stopped on Galera site
+      ansible.builtin.shell: |
+        set -euo pipefail
+        if systemctl is-active mariadb >/dev/null 2>&1; then
+          echo "{{ inventory_hostname }} mariadb still running"
+          exit 1
+        fi
+        echo "{{ inventory_hostname }} mariadb stopped (site down)"
+      args:
+        executable: /bin/bash
+      changed_when: false

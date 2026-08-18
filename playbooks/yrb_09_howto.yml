@@ -1,0 +1,14 @@
+---
+- name: How to validate replica rebuild lab
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  become: false
+  vars_files: [../group_vars/all.yml]
+  tasks:
+    - debug:
+        msg:
+          - "LAB READY - async replica rebuild from mariadb-backup (no sql_slave_skip_counter)"
+          - "On node2: SHOW SLAVE STATUS\\G  # IO=Yes SQL=Yes"
+          - "On node1: INSERT into {{ replica_rebuild_demo_database }}.t and read on node2"
+          - "Backup artifact on node1: {{ replica_rebuild_lab_dir }}/base.tgz"
