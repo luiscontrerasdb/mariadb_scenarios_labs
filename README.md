@@ -56,7 +56,7 @@ Comments, fixes, and ideas for improvement are welcome — please write to [lcon
 5. [MariaDB Enterprise customer key (required for installs)](#5-mariadb-enterprise-customer-key-required-for-installs)
 6. [Install (one-time)](#6-install-one-time)
 7. [How to use](#7-how-to-use)
-8. [Available options](#8-available-options) — ticket map: [docs/SCENARIO_MATRIX.md](docs/SCENARIO_MATRIX.md)
+8. [Available options](#8-available-options) — ticket map: [docs/SCENARIO_MATRIX.md](docs/SCENARIO_MATRIX.md); [family diagrams](#family-diagrams-default-ips)
 9. [Typical workflow](#9-typical-workflow)
 10. [SSH key (passwordless login)](#10-ssh-key-passwordless-login)
 11. [If something fails](#11-if-something-fails)
@@ -650,36 +650,136 @@ Default upgrade path is **10.6 → 11.4** for MariaDB/Galera and **24.02 → 25.
 | `node3` | `203` | `192.168.8.153` | Galera member / replica / leaf / delayed |
 | `node4` | `204` | `192.168.8.154` | MaxScale / extra replica / shard / async DR |
 
-### Topology sketches (default IPs)
+### Family diagrams (default IPs)
 
-Clone map (template is not a lab node):
+One sketch per **family**, not one per menu id. Unused nodes in a scenario stay cloned but idle. Run only one option at a time.
+
+#### Ops helpers — CREATE, SSHKEYS, VERIFY, REMOVE
+
+Template is not a lab node. **CREATE** clones + IP + key + MES repo only. **SSHKEYS** / **VERIFY** do not change topology. **REMOVE --destroy** before switching families.
 
 ```mermaid
 flowchart LR
-  T["Template VMID 100"] --> N1["node1 201 / 192.168.8.151"]
-  T --> N2["node2 202 / 192.168.8.152"]
-  T --> N3["node3 203 / 192.168.8.153"]
-  T --> N4["node4 204 / 192.168.8.154"]
+  T["Template VMID 100"] --> N1["node1 201"]
+  T --> N2["node2 202"]
+  T --> N3["node3 203"]
+  T --> N4["node4 204"]
 ```
 
-**I** — Galera + MaxScale (app never talks to DB nodes):
+#### Cluster / HA — A, I
+
+**A** writes on node1–3. **I** puts MaxScale on node4 so the app never talks to DB nodes. Galera drills **Q / U / V** and upgrade **M** reuse the **A** mesh.
 
 ```mermaid
 flowchart LR
-  APP[App] --> MX["node4 MaxScale"]
-  MX --> G1[node1 Galera]
-  MX --> G2[node2 Galera]
-  MX --> G3[node3 Galera]
-  G1 --- G2 --- G3
+  subgraph A["A Galera"]
+    a1[node1] --- a2[node2]
+    a2 --- a3[node3]
+    a3 --- a1
+  end
+  subgraph I["I Galera plus MaxScale"]
+    APP[App] --> MX["node4 MaxScale"]
+    MX --> i1[node1]
+    MX --> i2[node2]
+    MX --> i3[node3]
+    i1 --- i2
+    i2 --- i3
+    i3 --- i1
+  end
 ```
 
-**T / X** — Galera + async DR on node4 (X promotes DR if the Galera site is down):
+#### Async replication — C, D, E, F, G, H
+
+**C / D / G** and upgrade **K** are a star (primary + two replicas). **E** is a chain. **F** delays node3. **H / R / Y** use only node1–2.
 
 ```mermaid
 flowchart LR
-  G1[node1] --- G2[node2]
-  G2 --- G3[node3]
-  G1 -->|"async replica"| DR["node4 DR"]
+  subgraph STAR["C D G K"]
+    c1[node1 primary] --> c2[node2 replica]
+    c1 --> c3[node3 replica]
+  end
+  subgraph CAS["E cascade"]
+    e1[node1] --> e2[node2 mid] --> e3[node3 leaf]
+  end
+  subgraph DEL["F delayed"]
+    f1[node1] --> f2[node2 hot]
+    f1 -->|"MASTER_DELAY"| f3[node3 delayed]
+  end
+  subgraph PAIR["H R Y"]
+    h1[node1 primary] --> h2[node2 replica]
+  end
+```
+
+#### MaxScale routers / proxies — B, J, N, O, P, AB, AC
+
+**B / P / AB / AC** and upgrade **L**: MaxScale on node1, primary on node2, one replica on node3. **J / N**: two replicas (node3–4). **O**: three independent shards behind schemarouter.
+
+```mermaid
+flowchart LR
+  subgraph Bfam["B P AB AC L"]
+    bApp[App] --> bMx[node1 MaxScale]
+    bMx --> bP[node2 primary]
+    bMx --> bR[node3 replica]
+    bP --> bR
+  end
+  subgraph JN["J N"]
+    jApp[App] --> jMx[node1 MaxScale]
+    jMx --> jP[node2 primary]
+    jMx --> jR3[node3 replica]
+    jMx --> jR4[node4 replica]
+  end
+  subgraph O["O schemarouter"]
+    oApp[App] --> oMx[node1 MaxScale]
+    oMx --> o2["node2 customer_01"]
+    oMx --> o3["node3 customer_02"]
+    oMx --> o4["node4 customer_03"]
+  end
+```
+
+#### Support / recovery — Q, U, V, R, Y, S, W, T, X
+
+**Q / U / V** break and repair the Galera mesh. **R / Y** repair or rebuild a replica. **S / W** are PITR on node1. **T** keeps Galera plus an async DR copy on node4; **X** promotes that DR if the Galera site is down.
+
+```mermaid
+flowchart LR
+  subgraph Gdrill["Q U V"]
+    q1[node1] --- q2[node2]
+    q2 --- q3[node3]
+    q3 --- q1
+  end
+  subgraph PITR["S W"]
+    s1[node1] --- bak["dump or mariadb-backup plus binlog"]
+  end
+  subgraph DR["T X"]
+    d1[node1] --- d2[node2]
+    d2 --- d3[node3]
+    d3 --- d1
+    d1 -->|"async DR"| d4[node4]
+  end
+```
+
+#### Security / limits — Z, USERS, AD
+
+All three run on **node1** only (TLS client, least-privilege users, `max_connections` / ERROR 1040).
+
+```mermaid
+flowchart LR
+  APP[App] -->|"TLS Z"| N[node1]
+  RO[app_ro] --> N
+  RW[app_rw] --> N
+  MON[monitor] --> N
+  AD["AD max_connections"] --> N
+```
+
+#### Upgrades — K, L, M
+
+One run installs FROM, then rolls to TO. Default path: MariaDB/Galera **10.6 → 11.4**, MaxScale **24.02 → 25.01**. Layout matches the family above: **K** = async star, **L** = MaxScale **B**, **M** = Galera **A**.
+
+```mermaid
+flowchart LR
+  K["K async star"] --> K2["10.6 to 11.4"]
+  L["L MaxScale B"] --> L2["24.02 to 25.01"]
+  M["M Galera A"] --> M2["10.6 to 11.4"]
 ```
 
 ---
