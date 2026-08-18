@@ -1,4 +1,4 @@
-# ansible_mariadb
+# Ansible MariaDB Scenarios
 
 **Version:** 0.1.0
 
