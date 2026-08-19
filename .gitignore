@@ -12,6 +12,7 @@ proxmox_token*
 !templates/**
 .DS_Store
 *.log
+*.code-workspace
 
 # Run logs (created on first run; do not share)
 logs/*
