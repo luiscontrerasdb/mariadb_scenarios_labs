@@ -17,7 +17,9 @@ Comments and improvements are welcome. I hope this lab is useful.
 |---------|---------|
 | [`README.md`](README.md) | How to configure and run the lab |
 | [`docs/SCENARIO_MATRIX.md`](docs/SCENARIO_MATRIX.md) | Symptom / ticket → menu id |
+| [`docs/README.md`](docs/README.md) | Documentation index |
 | [`mariadb-lab.sh`](mariadb-lab.sh) | The only command you run |
+| [`ansible_mariadb.code-workspace`](ansible_mariadb.code-workspace) | VS Code / Cursor workspace (open this folder) |
 | [`ansible.cfg`](ansible.cfg) + [`requirements.yml`](requirements.yml) | Ansible defaults and collections |
 | [`group_vars/all.yml`](group_vars/all.yml) | Token, Proxmox, passwords, versions |
 | [`vars/`](vars/) | Clone map, menu catalog, OS packages |
@@ -127,9 +129,10 @@ cd /path/to/ansible_mariadb
 
 1. Clones a Proxmox **template** (golden OS image) into lab VMs (`node1` … `node4`).
 2. Sets a **static IP** on each clone.
-3. Deploys an SSH key (password stays as fallback).
-4. Installs MariaDB Enterprise (and MaxScale when the scenario needs it).
-5. Configures **one** topology (Galera, async replication, MaxScale, backup/PITR, …).
+3. Writes **all lab hostnames** (`node1`–`node4`) into `/etc/hosts` on every guest (from `vars/galera_vms.yml`).
+4. Deploys an SSH key (password stays as fallback).
+5. Installs MariaDB Enterprise (and MaxScale when the scenario needs it).
+6. Configures **one** topology (Galera, async replication, MaxScale, backup/PITR, …).
 
 **Run only one scenario at a time.** Switching without `REMOVE --destroy` can mix Galera / MaxScale / GTID state.
 
@@ -575,7 +578,7 @@ Support colleagues: pick a drill from the [scenario matrix](docs/SCENARIO_MATRIX
 
 | Id | What it does | VMs |
 |----|----------------|-----|
-| **CREATE** | Clone VMs, set hostname + static IP, deploy SSH key, add MES repo only (no MariaDB install, no topology) | 1–4 |
+| **CREATE** | Clone VMs, set hostname + static IP, populate `/etc/hosts` on all nodes, deploy SSH key, add MES repo only (no MariaDB install, no topology) | 1–4 |
 | **SSHKEYS** | Deploy and prove the lab SSH key on guests that already exist. See [section 10](#10-ssh-key-passwordless-login) | 1–4 |
 | **VERIFY** | Smoke check: SSH, key, `SELECT 1` if MariaDB is installed | 1–4 |
 | **REMOVE** | Stop lab VMs. Add `--destroy` to delete disks | 1–4 |
@@ -996,7 +999,7 @@ Every topology `site-*.yml` is an orchestrator: it **imports** these steps in or
 | Playbook | Role |
 |----------|------|
 | [`01_clone_vms.yml`](playbooks/01_clone_vms.yml) | `qm clone` from `proxmox_template_vmid`, start VMs, qemu-guest-agent static IP, then import `ssh_deploy_keys.yml` |
-| [`02_set_static_ip.yml`](playbooks/02_set_static_ip.yml) | Persist IP/hostname via ifupdown/netplan/NetworkManager; import `ssh_deploy_keys.yml` again |
+| [`02_set_static_ip.yml`](playbooks/02_set_static_ip.yml) | Persist IP/hostname; populate `/etc/hosts` with all lab nodes; import `ssh_deploy_keys.yml` again |
 | [`ssh_deploy_keys.yml`](playbooks/ssh_deploy_keys.yml) | Create key if missing, copy `.pub` to each node `authorized_keys`, prove `BatchMode` SSH |
 | [`03_mariadb_enterprise_repo.yml`](playbooks/03_mariadb_enterprise_repo.yml) | Customer key → MES repo + Galera packages (used by Galera sites) |
 | [`bootstrap_mes_repo.yml`](playbooks/bootstrap_mes_repo.yml) | MES repo only (CREATE helper; no Server install) |

@@ -13,7 +13,8 @@ proxmox_token*
 !templates/**
 .DS_Store
 *.log
-*.code-workspace
+
+# Workspace files are tracked (open ansible_mariadb.code-workspace or ansible.code-workspace)
 
 # Run logs (created on first run; do not share)
 logs/*
