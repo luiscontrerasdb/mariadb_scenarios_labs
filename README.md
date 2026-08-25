@@ -508,7 +508,7 @@ cd /path/to/ansible_mariadb
 ./mariadb-lab.sh
 ```
 
-1. Pick a **group** (Cluster / HA, Async replication, MaxScale, …).
+1. Pick a **group** (Galera Cluster / HA, Async replication, MaxScale, …).
 2. Pick a **scenario id** (`A`, `C`, `CREATE`, `REMOVE`, …).
 3. Confirm with `y`.
 
@@ -580,7 +580,7 @@ Support colleagues: pick a drill from the [scenario matrix](docs/SCENARIO_MATRIX
 | **VERIFY** | Smoke check: SSH, key, `SELECT 1` if MariaDB is installed | 1–4 |
 | **REMOVE** | Stop lab VMs. Add `--destroy` to delete disks | 1–4 |
 
-### Cluster / HA
+### Galera Cluster / HA
 
 | Id | What it does | VMs |
 |----|----------------|-----|
@@ -667,7 +667,7 @@ flowchart LR
   T --> N4["node4 204"]
 ```
 
-#### Cluster / HA — A, I
+#### Galera Cluster / HA — A, I
 
 **A** writes on node1–3. **I** puts MaxScale on node4 so the app never talks to DB nodes. Galera drills **Q / U / V** and upgrade **M** reuse the **A** mesh.
 

@@ -39,7 +39,7 @@ old_enterprise:
     - REMOVE
 
 groups:
-  - name: Cluster / HA
+  - name: Galera Cluster / HA
     items:
       - id: A
         playbook: site.yml
