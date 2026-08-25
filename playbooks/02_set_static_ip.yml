@@ -16,6 +16,7 @@
   become: false
   vars_files:
     - ../group_vars/all.yml
+    - ../vars/galera_vms.yml
 
   tasks:
     - name: Detect OS / version / net backend
@@ -57,11 +58,8 @@
       ansible.builtin.hostname:
         name: "{{ inventory_hostname }}"
 
-    - name: /etc/hosts entry
-      ansible.builtin.lineinfile:
-        path: /etc/hosts
-        regexp: "^{{ galera_node_ip | regex_escape }}\\s+"
-        line: "{{ galera_node_ip }} {{ inventory_hostname }}"
+    - name: Populate /etc/hosts with all lab nodes (node1-node4)
+      ansible.builtin.import_tasks: ../tasks/update_lab_hosts_file.yml
 
     # -------- ifupdown (Debian default; also a fallback) --------
     - name: Ensure ifupdown present

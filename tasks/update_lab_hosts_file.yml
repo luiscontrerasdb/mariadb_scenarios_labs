@@ -1,0 +1,26 @@
+---
+# Created by Luis Contreras
+# Write all lab VM hostname/IP pairs into /etc/hosts on each guest.
+# Expects galera_vms from vars/galera_vms.yml (same map as clone/inventory).
+
+- name: Build /etc/hosts block for lab VMs
+  ansible.builtin.set_fact:
+    _lab_hosts_block: |-
+      {% for v in galera_vms %}
+      {{ v.ip }} {{ v.name }}
+      {% endfor %}
+
+- name: Install lab hosts into /etc/hosts
+  ansible.builtin.blockinfile:
+    path: /etc/hosts
+    marker: "# {mark} ANSIBLE MANAGED LAB HOSTS"
+    block: "{{ _lab_hosts_block }}"
+    insertafter: EOF
+    create: true
+    mode: "0644"
+
+- name: Show lab hosts known on this guest
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }}: /etc/hosts includes
+      {% for v in galera_vms %}{{ v.name }}={{ v.ip }}{% if not loop.last %}, {% endif %}{% endfor %}
