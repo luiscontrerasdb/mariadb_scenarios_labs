@@ -1,4 +1,5 @@
 ---
+# Created by Luis Contreras
 # Bootstrap node1 after quorum loss; rejoin node2 and node3
 
 - name: Bootstrap node1 (galera_new_cluster)

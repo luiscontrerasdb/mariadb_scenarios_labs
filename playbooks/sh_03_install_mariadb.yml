@@ -1,4 +1,5 @@
 ---
+# Created by Luis Contreras
 # Install MariaDB on independent shard backends (no Galera / no replication)
 - name: Install MariaDB on shard backends
   hosts: shard_backend

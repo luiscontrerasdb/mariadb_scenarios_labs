@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# Created by Luis Contreras
 # ansible_mariadb — single entry point for all lab scenarios.
 # Catalog: vars/lab_menu.yml
 #
@@ -27,6 +28,7 @@ source ./lib/control_node.env.sh
 MENU_YAML="${ROOT}/vars/lab_menu.yml"
 PLAYBOOK_DIR="${ROOT}/playbooks"
 LOG_DIR="${ROOT}/logs"
+LAB_MENU_CREDIT="Created by Luis Contreras"
 
 CHOICE=""
 MES_VERSION=""
@@ -37,7 +39,9 @@ YES=0
 EXTRA_ARGS=()
 
 usage() {
-  cat <<'EOF'
+  cat <<EOF
+Created by Luis Contreras
+
 Usage: ./mariadb-lab.sh [options] [-- ansible-playbook-args...]
 
 Options:
@@ -291,11 +295,16 @@ _print_menu_hint() {
   fi
 }
 
+_print_menu_credit() {
+  echo " ${LAB_MENU_CREDIT}"
+}
+
 print_group_menu() {
   local idx name count
   clear_screen
   echo "============================================================"
   echo " ansible_mariadb  (control=${LAB_CONTROL_DETECTED})"
+  _print_menu_credit
   echo " Catalog: vars/lab_menu.yml"
   echo " Default MES: group_vars (usually 11.4)"
   echo "============================================================"
@@ -315,6 +324,7 @@ print_old_version_menu() {
   clear_screen
   echo "============================================================"
   echo " ${OLD_TITLE} - pick MES series"
+  _print_menu_credit
   echo " Passes -e mariadb_server_version=<series>"
   echo "============================================================"
   while IFS= read -r v; do
@@ -346,6 +356,7 @@ print_old_labs_menu() {
   clear_screen
   echo "============================================================"
   echo " ${OLD_TITLE} - MES ${mes}"
+  _print_menu_credit
   echo " Curated scenarios (async / MaxScale / Galera / ops)"
   echo "============================================================"
   while IFS= read -r line; do
@@ -369,6 +380,7 @@ print_labs_for_group() {
   clear_screen
   echo "============================================================"
   echo " ansible_mariadb - ${gwant}"
+  _print_menu_credit
   echo "============================================================"
   while IFS= read -r line; do
     IFS='|' read -r id pb title vms starts helper gname <<<"${line}"
@@ -386,6 +398,7 @@ print_menu() {
   echo
   echo "============================================================"
   echo " ansible_mariadb  (control=${LAB_CONTROL_DETECTED})"
+  _print_menu_credit
   echo " Catalog: vars/lab_menu.yml"
   echo "============================================================"
   while IFS= read -r line; do
@@ -425,6 +438,7 @@ preflight() {
   local inv="${ANSIBLE_INVENTORY:-}"
   [[ -n "${inv}" ]] || die "ANSIBLE_INVENTORY is empty (source lib/control_node.env.sh failed?)"
   echo "Preflight:"
+  echo "  ${LAB_MENU_CREDIT}"
   echo "  ansible-playbook: $(command -v ansible-playbook)"
   echo "  inventory:        ${inv}"
   echo "  control node:     ${LAB_CONTROL_DETECTED}"
@@ -535,6 +549,7 @@ run_selected() {
   export ANSIBLE_LOG_PATH="${log}"
 
   echo "========================================" | tee "${log}"
+  echo "${LAB_MENU_CREDIT}" | tee -a "${log}"
   echo "START $(date -Iseconds)" | tee -a "${log}"
   echo "ID=${id} PLAYBOOK=playbooks/${pb}" | tee -a "${log}"
   echo "MES_VERSION=${MES_VERSION:-default}" | tee -a "${log}"

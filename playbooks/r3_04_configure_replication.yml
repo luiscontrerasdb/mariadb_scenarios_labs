@@ -1,4 +1,5 @@
 ---
+# Created by Luis Contreras
 # Configure GTID async replication: node1=primary, node2+node3=replicas.
 #
 #   ansible-playbook playbooks/r3_04_configure_replication.yml

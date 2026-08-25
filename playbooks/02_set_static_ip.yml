@@ -1,4 +1,5 @@
 ---
+# Created by Luis Contreras
 # Set a static IP on each guest, then deploy the lab SSH public key
 # (playbooks/ssh_deploy_keys.yml) while keeping password auth.
 # Network backend depends on OS (see tasks/detect_os.yml):

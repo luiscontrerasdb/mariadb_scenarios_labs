@@ -1,3 +1,4 @@
+# Created by Luis Contreras
 # shellcheck shell=bash
 # Shared control-node detection for Mac / Linux laptop / Proxmox host.
 # Compatible with bash AND zsh (macOS default shell is often zsh).

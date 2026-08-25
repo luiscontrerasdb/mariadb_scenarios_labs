@@ -1,4 +1,5 @@
 ---
+# Created by Luis Contreras
 # Simulate Galera site down; promote node4 to writable primary
 
 - name: Stop MariaDB on Galera site (node1-3)

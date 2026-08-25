@@ -1,4 +1,5 @@
 ---
+# Created by Luis Contreras
 # Detect OS family + version; validate supported matrix; choose network backend.
 # Supported:
 #   Debian 11/12/13 | Ubuntu 22.04/24.04/26.04 | RHEL 8/9/10 | AlmaLinux 8/9/10

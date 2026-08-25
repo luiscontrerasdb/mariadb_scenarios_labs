@@ -1,5 +1,6 @@
 # Ansible MariaDB Scenarios
 
+**Created by:** Luis Contreras  
 **Version:** 0.1.0
 
 Ansible lab that clones Proxmox VMs, installs **MariaDB Enterprise Server**, and builds one HA / replication / MaxScale / support scenario at a time.

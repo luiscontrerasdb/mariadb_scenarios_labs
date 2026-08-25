@@ -1,3 +1,4 @@
+# Created by Luis Contreras
 # shellcheck shell=bash
 # Ensure a lab SSH keypair exists on the control node (Mac / Linux / Proxmox).
 # Idempotent: creates once under ansible_mariadb/.ssh/, never overwrites an existing key.

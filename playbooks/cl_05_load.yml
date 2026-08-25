@@ -1,4 +1,5 @@
 ---
+# Created by Luis Contreras
 # Open more connections than max_connections until error 1040.
 # Cleans up background sessions when done.
 #

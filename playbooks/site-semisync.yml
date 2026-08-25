@@ -1,4 +1,5 @@
 ---
+# Created by Luis Contreras
 # Semi-sync GTID: node1 primary, node2+node3 replicas (node4 unused)
 - import_playbook: 01_clone_vms.yml
 - import_playbook: 02_set_static_ip.yml

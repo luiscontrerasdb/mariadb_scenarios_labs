@@ -1,5 +1,7 @@
 # Scenario matrix (ticket → lab)
 
+**Created by:** Luis Contreras
+
 Map a support symptom to a menu id. How to run the lab: [`../README.md`](../README.md). Live catalog: `./mariadb-lab.sh --list`.
 
 **Clean switch:** tear down with `REMOVE --destroy` before changing scenario family. Existing VMIDs skip `qm clone`, but topology sites still install and reconfigure. Health only → **VERIFY**. Keys only → **SSHKEYS**. Empty guests + MES repo → **CREATE**.

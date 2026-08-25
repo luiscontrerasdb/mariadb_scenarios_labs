@@ -1,4 +1,5 @@
 ---
+# Created by Luis Contreras
 # =============================================================================
 # EDIT THIS FILE: keep hostname / IP / VMID IN SYNC with vars/galera_vms.yml
 # Combined with either proxmox_remote.yml or proxmox_local.yml

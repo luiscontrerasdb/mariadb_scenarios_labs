@@ -1,4 +1,5 @@
 ---
+# Created by Luis Contreras
 # Install MariaDB Enterprise repos and Galera packages on each node.
 # Docs: https://mariadb.com/docs/server/server-management/install-and-upgrade-mariadb/mariadb-package-repository-setup-and-usage
 # Script: https://dlm.mariadb.com/enterprise-release-helpers/mariadb_es_repo_setup

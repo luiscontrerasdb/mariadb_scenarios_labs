@@ -1,3 +1,4 @@
+# Created by Luis Contreras
 # Replica (slave) - managed by Ansible
 [mysqld]
 server-id = {{ mariadb_server_id | default(mariadb_replica_server_id) }}

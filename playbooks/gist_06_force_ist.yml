@@ -1,4 +1,5 @@
 ---
+# Created by Luis Contreras
 # Stop node3 without wiping datadir; write on node1; rejoin and capture IST evidence
 
 - name: Stop MariaDB on node3 (keep datadir)

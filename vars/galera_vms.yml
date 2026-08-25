@@ -1,4 +1,5 @@
 ---
+# Created by Luis Contreras
 # =============================================================================
 # EDIT THIS FILE: hostname, Proxmox VMID, and guest IP for each lab VM.
 # Keep this list IN SYNC with inventory/lab_nodes.yml (same name, vmid, ip).

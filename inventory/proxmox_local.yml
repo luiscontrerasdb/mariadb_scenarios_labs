@@ -1,4 +1,5 @@
 ---
+# Created by Luis Contreras
 # Proxmox host - when Ansible runs ON the Proxmox hypervisor itself
 # Connection: local (no SSH to self; qm runs in-process on this host).
 #

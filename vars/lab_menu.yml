@@ -1,8 +1,10 @@
 ---
+# Created by Luis Contreras
 # Lab site menu catalog (consumed by ./mariadb-lab.sh)
 # Keep playbook paths relative to playbooks/
 
 menu_version: 1
+created_by: Luis Contreras
 
 # MariaDB Enterprise older series path (mariadb-lab.sh → option "o")
 # Forces -e mariadb_server_version=<series> on the chosen site playbook.
