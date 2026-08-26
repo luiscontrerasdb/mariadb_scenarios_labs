@@ -6,7 +6,7 @@ Map a support symptom to a menu id. How to run the lab: [`../README.md`](../READ
 
 **Clean switch:** tear down with `REMOVE --destroy` before changing scenario family. Existing VMIDs skip `qm clone`, but topology sites still install and reconfigure. Health only → **VERIFY**. Keys only → **SSHKEYS**. Empty guests + MES repo → **CREATE**.
 
-After **CREATE** (or any topology), each guest has all lab nodes in `/etc/hosts` (`node1`–`node4` from `vars/galera_vms.yml`), so you can `ssh node2` or `ping node3` by short name.
+After **CREATE** (or any topology), each guest has all lab nodes in `/etc/hosts` (`node1`-`node4` from `vars/galera_vms.yml`), so you can `ssh node2` or `ping node3` by short name.
 
 | Symptom / ticket theme | Menu | Playbook | What you prove |
 |------------------------|------|----------|----------------|

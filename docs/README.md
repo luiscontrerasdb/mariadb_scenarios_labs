@@ -11,7 +11,7 @@
 
 **VM map (defaults):** node1-4 = VMIDs 201-204 / IPs `192.168.8.151`-`154`.
 
-**Lab menu:** `./mariadb-lab.sh` — catalog in `vars/lab_menu.yml`. Menu groups include **Galera Cluster / HA**, Async replication, MaxScale, etc.
+**Lab menu:** `./mariadb-lab.sh` - catalog in `vars/lab_menu.yml`. Menu groups include **Galera Cluster / HA**, Async replication, MaxScale, etc.
 
 | ID | Role |
 |----|------|
@@ -20,6 +20,6 @@
 | **VERIFY** | Smoke SSH / key / MariaDB (no topology change) |
 | **REMOVE** | Stop / destroy lab VMs |
 
-**Guest /etc/hosts:** after CREATE or any topology, each VM lists all lab nodes (`node1`–`node4` from `vars/galera_vms.yml`).
+**Guest /etc/hosts:** after CREATE or any topology, each VM lists all lab nodes (`node1`-`node4` from `vars/galera_vms.yml`).
 
 **Workspace:** open [`ansible_mariadb.code-workspace`](../ansible_mariadb.code-workspace) in VS Code / Cursor.

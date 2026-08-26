@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Created by Luis Contreras
-# ansible_mariadb — single entry point for all lab scenarios.
+# ansible_mariadb - single entry point for all lab scenarios.
 # Catalog: vars/lab_menu.yml
 #
 # Usage:

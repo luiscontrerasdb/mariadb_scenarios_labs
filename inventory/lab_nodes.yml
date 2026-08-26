@@ -3,7 +3,7 @@
 # =============================================================================
 # EDIT THIS FILE: keep hostname / IP / VMID IN SYNC with vars/galera_vms.yml
 # Combined with either proxmox_remote.yml or proxmox_local.yml
-# Example values only — change ansible_host, galera_node_ip, galera_vmid,
+# Example values only - change ansible_host, galera_node_ip, galera_vmid,
 # galera_cluster_peers, and ansible_password to match YOUR lab.
 # =============================================================================
 #

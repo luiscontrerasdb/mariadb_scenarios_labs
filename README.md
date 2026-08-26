@@ -7,9 +7,9 @@ Ansible lab that clones Proxmox VMs, installs **MariaDB Enterprise Server**, and
 
 You only need **one script**: `./mariadb-lab.sh`.
 
-**Author:** Luis Contreras — Associate Support Engineer  
+**Author:** Luis Contreras - Associate Support Engineer  
 **Email:** [lcontreras@mariadb.com](mailto:lcontreras@mariadb.com)  
-**Organization:** MariaDB plc — [www.mariadb.com](https://www.mariadb.com)
+**Organization:** MariaDB plc - [www.mariadb.com](https://www.mariadb.com)
 
 Comments and improvements are welcome. I hope this lab is useful.
 
@@ -45,7 +45,7 @@ This is an **early shareable version** of the lab (v0.1.0). It is meant for coll
 
 If a scenario fails, tear the VMs down with `REMOVE --destroy` and try another option, or send the log under `logs/` together with what you tried.
 
-Comments, fixes, and ideas for improvement are welcome — please write to [lcontreras@mariadb.com](mailto:lcontreras@mariadb.com).
+Comments, fixes, and ideas for improvement are welcome - please write to [lcontreras@mariadb.com](mailto:lcontreras@mariadb.com).
 
 ---
 
@@ -59,7 +59,7 @@ Comments, fixes, and ideas for improvement are welcome — please write to [lcon
 5. [MariaDB Enterprise customer key (required for installs)](#5-mariadb-enterprise-customer-key-required-for-installs)
 6. [Install (one-time)](#6-install-one-time)
 7. [How to use](#7-how-to-use)
-8. [Available options](#8-available-options) — ticket map: [docs/SCENARIO_MATRIX.md](docs/SCENARIO_MATRIX.md); [family diagrams](#family-diagrams-default-ips)
+8. [Available options](#8-available-options) - ticket map: [docs/SCENARIO_MATRIX.md](docs/SCENARIO_MATRIX.md); [family diagrams](#family-diagrams-default-ips)
 9. [Typical workflow](#9-typical-workflow)
 10. [SSH key (passwordless login)](#10-ssh-key-passwordless-login)
 11. [If something fails](#11-if-something-fails)
@@ -80,7 +80,7 @@ Do **all** of this before `./mariadb-lab.sh`. Details are in the sections linked
 - [ ] SSH allows password login for the account you will use (`PermitRootLogin yes`, `PasswordAuthentication yes`). You know that password.
 - [ ] **No Cloud-Init disk** on the template. **Do not** install MariaDB/MaxScale on the template.
 - [ ] The template NIC is on the **same bridge/VLAN** as the gateway you will put in `group_vars`.
-- [ ] Four **free VMIDs** and four **free static IPs** (defaults in the files are examples only: 201–204 / `192.168.8.151`–`.154`).
+- [ ] Four **free VMIDs** and four **free static IPs** (defaults in the files are examples only: 201-204 / `192.168.8.151`-`.154`).
 - [ ] Enough disk on Proxmox for **four full clones**.
 
 ### Customer key (installs will fail without this)
@@ -90,10 +90,10 @@ Do **all** of this before `./mariadb-lab.sh`. Details are in the sections linked
 
 ### Files you must edit (your lab, not the examples)
 
-- [ ] [`group_vars/all.yml`](group_vars/all.yml) — Proxmox IP/password, template VMID, guest password, gateway/DNS, token, MariaDB version.
-- [ ] [`vars/galera_vms.yml`](vars/galera_vms.yml) — hostname, VMID, IP per lab VM.
-- [ ] [`inventory/lab_nodes.yml`](inventory/lab_nodes.yml) — **same** hostname/VMID/IP + `galera_cluster_peers` + `ansible_password`.
-- [ ] [`inventory/proxmox_remote.yml`](inventory/proxmox_remote.yml) — same Proxmox IP/user/password (skip this file if you run Ansible **on** Proxmox).
+- [ ] [`group_vars/all.yml`](group_vars/all.yml) - Proxmox IP/password, template VMID, guest password, gateway/DNS, token, MariaDB version.
+- [ ] [`vars/galera_vms.yml`](vars/galera_vms.yml) - hostname, VMID, IP per lab VM.
+- [ ] [`inventory/lab_nodes.yml`](inventory/lab_nodes.yml) - **same** hostname/VMID/IP + `galera_cluster_peers` + `ansible_password`.
+- [ ] [`inventory/proxmox_remote.yml`](inventory/proxmox_remote.yml) - same Proxmox IP/user/password (skip this file if you run Ansible **on** Proxmox).
 
 [Section 4](#4-what-you-must-change) has copy-paste examples.
 
@@ -129,7 +129,7 @@ cd /path/to/ansible_mariadb
 
 1. Clones a Proxmox **template** (golden OS image) into lab VMs (`node1` … `node4`).
 2. Sets a **static IP** on each clone.
-3. Writes **all lab hostnames** (`node1`–`node4`) into `/etc/hosts` on every guest (from `vars/galera_vms.yml`).
+3. Writes **all lab hostnames** (`node1`-`node4`) into `/etc/hosts` on every guest (from `vars/galera_vms.yml`).
 4. Deploys an SSH key (password stays as fallback).
 5. Installs MariaDB Enterprise (and MaxScale when the scenario needs it).
 6. Configures **one** topology (Galera, async replication, MaxScale, backup/PITR, …).
@@ -149,7 +149,7 @@ cd /path/to/ansible_mariadb
 | **Control node** | Your Mac, a Linux laptop, **or** the Proxmox host itself |
 | **Ansible + sshpass** | See [Install](#6-install-one-time) |
 
-The template is **not** a lab node. By default the template is VMID `100`. Lab nodes are `201`–`204`.
+The template is **not** a lab node. By default the template is VMID `100`. Lab nodes are `201`-`204`.
 
 ---
 
@@ -236,13 +236,13 @@ qm template <TEMPLATE_VMID>
 
 ### Quick verify after CREATE
 
-If guest-agent and SSH were installed correctly, `CREATE` should reach `SSH_OK` for `node1`–`node4`. If it times out on the agent, go back to this section — the base image is the problem, not the Ansible variables.
+If guest-agent and SSH were installed correctly, `CREATE` should reach `SSH_OK` for `node1`-`node4`. If it times out on the agent, go back to this section - the base image is the problem, not the Ansible variables.
 
 ---
 
 ## 4. What you must change
 
-The numbers below (`192.168.8.x`, VMIDs `201`–`204`, template `100`, password `laboratorio`) are **examples from one lab**. They will not work on your Proxmox until you replace them.
+The numbers below (`192.168.8.x`, VMIDs `201`-`204`, template `100`, password `laboratorio`) are **examples from one lab**. They will not work on your Proxmox until you replace them.
 
 You edit **four files**. Hostnames, VMIDs, and IPs must stay **the same in both clone map and inventory**.
 
@@ -342,7 +342,7 @@ If you run Ansible **on the Proxmox host**, you do not need to edit this file. T
 
 ### Example: your lab uses another network
 
-Suppose your Proxmox is `10.0.0.5`, gateway is `10.0.0.1`, template is VMID `150`, and lab VMs should be `301`–`304` with IPs `.11`–`.14`.
+Suppose your Proxmox is `10.0.0.5`, gateway is `10.0.0.1`, template is VMID `150`, and lab VMs should be `301`-`304` with IPs `.11`-`.14`.
 
 | Setting | Example value | Where |
 |---------|---------------|--------|
@@ -414,7 +414,7 @@ Simplest: paste the token as the default string:
 mariadb_enterprise_token: "{{ lookup('env', 'MARIADB_ENTERPRISE_TOKEN') | default('PASTE-YOUR-CUSTOMER-KEY-HERE', true) }}"
 ```
 
-Example (format only — this is not a real key):
+Example (format only - this is not a real key):
 
 ```yaml
 mariadb_enterprise_token: "{{ lookup('env', 'MARIADB_ENTERPRISE_TOKEN') | default('aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee', true) }}"
@@ -515,7 +515,7 @@ cd /path/to/ansible_mariadb
 2. Pick a **scenario id** (`A`, `C`, `CREATE`, `REMOVE`, …).
 3. Confirm with `y`.
 
-Type `q` to go back or quit. Type `o` for **MariaDB ENT OLD Versions** (pick 10.2–10.6, then a curated scenario).
+Type `q` to go back or quit. Type `o` for **MariaDB ENT OLD Versions** (pick 10.2-10.6, then a curated scenario).
 
 ### List every option
 
@@ -570,7 +570,7 @@ Logs are written under `logs/` (latest run: `logs/ansible-menu-latest.log`).
 
 ## 8. Available options
 
-Each id is what you pass to `-c`. **VMs** is which of `node1`–`node4` the scenario uses.
+Each id is what you pass to `-c`. **VMs** is which of `node1`-`node4` the scenario uses.
 
 Support colleagues: pick a drill from the [scenario matrix](docs/SCENARIO_MATRIX.md) (symptom / ticket → menu id).
 
@@ -578,54 +578,54 @@ Support colleagues: pick a drill from the [scenario matrix](docs/SCENARIO_MATRIX
 
 | Id | What it does | VMs |
 |----|----------------|-----|
-| **CREATE** | Clone VMs, set hostname + static IP, populate `/etc/hosts` on all nodes, deploy SSH key, add MES repo only (no MariaDB install, no topology) | 1–4 |
-| **SSHKEYS** | Deploy and prove the lab SSH key on guests that already exist. See [section 10](#10-ssh-key-passwordless-login) | 1–4 |
-| **VERIFY** | Smoke check: SSH, key, `SELECT 1` if MariaDB is installed | 1–4 |
-| **REMOVE** | Stop lab VMs. Add `--destroy` to delete disks | 1–4 |
+| **CREATE** | Clone VMs, set hostname + static IP, populate `/etc/hosts` on all nodes, deploy SSH key, add MES repo only (no MariaDB install, no topology) | 1-4 |
+| **SSHKEYS** | Deploy and prove the lab SSH key on guests that already exist. See [section 10](#10-ssh-key-passwordless-login) | 1-4 |
+| **VERIFY** | Smoke check: SSH, key, `SELECT 1` if MariaDB is installed | 1-4 |
+| **REMOVE** | Stop lab VMs. Add `--destroy` to delete disks | 1-4 |
 
 ### Galera Cluster / HA
 
 | Id | What it does | VMs |
 |----|----------------|-----|
-| **A** | Galera multi-master (all nodes accept writes) | 1–3 |
-| **I** | Galera on node1–3 + MaxScale on node4 | 1–4 |
+| **A** | Galera multi-master (all nodes accept writes) | 1-3 |
+| **I** | Galera on node1-3 + MaxScale on node4 | 1-4 |
 
 ### Async replication
 
 | Id | What it does | VMs |
 |----|----------------|-----|
-| **C** | Classic async: 1 primary + 2 replicas | 1–3 |
-| **D** | Semi-synchronous replication | 1–3 |
-| **E** | Cascade chain: primary → mid → leaf | 1–3 |
-| **F** | Delayed replica (`MASTER_DELAY`) | 1–3 |
-| **G** | Manual switchover drill | 1–3 |
-| **H** | Rebuild a replica from `mariadb-backup` | 1–2 |
+| **C** | Classic async: 1 primary + 2 replicas | 1-3 |
+| **D** | Semi-synchronous replication | 1-3 |
+| **E** | Cascade chain: primary → mid → leaf | 1-3 |
+| **F** | Delayed replica (`MASTER_DELAY`) | 1-3 |
+| **G** | Manual switchover drill | 1-3 |
+| **H** | Rebuild a replica from `mariadb-backup` | 1-2 |
 
 ### MaxScale routers / proxies
 
 | Id | What it does | VMs |
 |----|----------------|-----|
-| **B** | MaxScale + 1 primary + 1 replica | 1–3 |
-| **J** | MaxScale + 1 primary + 2 replicas | 1–4 |
-| **N** | `readwritesplit` (SELECTs prefer replicas) | 1–4 |
-| **O** | Schema sharding (`schemarouter`) | 1–4 |
-| **P** | MaxScale auto-failover drill | 1–3 |
-| **AB** | MaxScale hintfilter + regexfilter | 1–3 |
-| **AC** | MaxScale `maxctrl` maintenance / drain | 1–3 |
+| **B** | MaxScale + 1 primary + 1 replica | 1-3 |
+| **J** | MaxScale + 1 primary + 2 replicas | 1-4 |
+| **N** | `readwritesplit` (SELECTs prefer replicas) | 1-4 |
+| **O** | Schema sharding (`schemarouter`) | 1-4 |
+| **P** | MaxScale auto-failover drill | 1-3 |
+| **AB** | MaxScale hintfilter + regexfilter | 1-3 |
+| **AC** | MaxScale `maxctrl` maintenance / drain | 1-3 |
 
 ### Support / recovery drills
 
 | Id | What it does | VMs |
 |----|----------------|-----|
-| **Q** | Galera SST recovery (wipe datadir, rejoin) | 1–3 |
-| **U** | Galera quorum loss + safe bootstrap | 1–3 |
-| **V** | Galera IST rejoin (no datadir wipe) | 1–3 |
-| **R** | Async replica repair (lab skip) | 1–2 |
-| **Y** | Replica rebuild from backup (no skip counter) | 1–2 |
+| **Q** | Galera SST recovery (wipe datadir, rejoin) | 1-3 |
+| **U** | Galera quorum loss + safe bootstrap | 1-3 |
+| **V** | Galera IST rejoin (no datadir wipe) | 1-3 |
+| **R** | Async replica repair (lab skip) | 1-2 |
+| **Y** | Replica rebuild from backup (no skip counter) | 1-2 |
 | **S** | Logical dump + binlog PITR | 1 |
 | **W** | Physical backup + binlog PITR | 1 |
-| **T** | Galera + async DR on node4 | 1–4 |
-| **X** | Galera site down + promote async DR | 1–4 |
+| **T** | Galera + async DR on node4 | 1-4 |
+| **X** | Galera site down + promote async DR | 1-4 |
 
 ### Security / limits
 
@@ -639,9 +639,9 @@ Support colleagues: pick a drill from the [scenario matrix](docs/SCENARIO_MATRIX
 
 | Id | What it does | VMs |
 |----|----------------|-----|
-| **K** | MariaDB rolling upgrade (async topology) | 1–3 |
-| **L** | MaxScale package upgrade | 1–3 |
-| **M** | Galera / MES rolling upgrade | 1–3 |
+| **K** | MariaDB rolling upgrade (async topology) | 1-3 |
+| **L** | MaxScale package upgrade | 1-3 |
+| **M** | Galera / MES rolling upgrade | 1-3 |
 
 Default upgrade path is **10.6 → 11.4** for MariaDB/Galera and **24.02 → 25.01** for MaxScale. Change the `upgrade_*` variables in `group_vars/all.yml` if you need another pair.
 
@@ -658,7 +658,7 @@ Default upgrade path is **10.6 → 11.4** for MariaDB/Galera and **24.02 → 25.
 
 One sketch per **family**, not one per menu id. Unused nodes in a scenario stay cloned but idle. Run only one option at a time.
 
-#### Ops helpers — CREATE, SSHKEYS, VERIFY, REMOVE
+#### Ops helpers - CREATE, SSHKEYS, VERIFY, REMOVE
 
 Template is not a lab node. **CREATE** clones + IP + key + MES repo only. **SSHKEYS** / **VERIFY** do not change topology. **REMOVE --destroy** before switching families.
 
@@ -670,9 +670,9 @@ flowchart LR
   T --> N4["node4 204"]
 ```
 
-#### Galera Cluster / HA — A, I
+#### Galera Cluster / HA - A, I
 
-**A** writes on node1–3. **I** puts MaxScale on node4 so the app never talks to DB nodes. Galera drills **Q / U / V** and upgrade **M** reuse the **A** mesh.
+**A** writes on node1-3. **I** puts MaxScale on node4 so the app never talks to DB nodes. Galera drills **Q / U / V** and upgrade **M** reuse the **A** mesh.
 
 ```mermaid
 flowchart LR
@@ -692,9 +692,9 @@ flowchart LR
   end
 ```
 
-#### Async replication — C, D, E, F, G, H
+#### Async replication - C, D, E, F, G, H
 
-**C / D / G** and upgrade **K** are a star (primary + two replicas). **E** is a chain. **F** delays node3. **H / R / Y** use only node1–2.
+**C / D / G** and upgrade **K** are a star (primary + two replicas). **E** is a chain. **F** delays node3. **H / R / Y** use only node1-2.
 
 ```mermaid
 flowchart LR
@@ -714,9 +714,9 @@ flowchart LR
   end
 ```
 
-#### MaxScale routers / proxies — B, J, N, O, P, AB, AC
+#### MaxScale routers / proxies - B, J, N, O, P, AB, AC
 
-**B / P / AB / AC** and upgrade **L**: MaxScale on node1, primary on node2, one replica on node3. **J / N**: two replicas (node3–4). **O**: three independent shards behind schemarouter.
+**B / P / AB / AC** and upgrade **L**: MaxScale on node1, primary on node2, one replica on node3. **J / N**: two replicas (node3-4). **O**: three independent shards behind schemarouter.
 
 ```mermaid
 flowchart LR
@@ -740,7 +740,7 @@ flowchart LR
   end
 ```
 
-#### Support / recovery — Q, U, V, R, Y, S, W, T, X
+#### Support / recovery - Q, U, V, R, Y, S, W, T, X
 
 **Q / U / V** break and repair the Galera mesh. **R / Y** repair or rebuild a replica. **S / W** are PITR on node1. **T** keeps Galera plus an async DR copy on node4; **X** promotes that DR if the Galera site is down.
 
@@ -762,7 +762,7 @@ flowchart LR
   end
 ```
 
-#### Security / limits — Z, USERS, AD
+#### Security / limits - Z, USERS, AD
 
 All three run on **node1** only (TLS client, least-privilege users, `max_connections` / ERROR 1040).
 
@@ -775,7 +775,7 @@ flowchart LR
   AD["AD max_connections"] --> N
 ```
 
-#### Upgrades — K, L, M
+#### Upgrades - K, L, M
 
 One run installs FROM, then rolls to TO. Default path: MariaDB/Galera **10.6 → 11.4**, MaxScale **24.02 → 25.01**. Layout matches the family above: **K** = async star, **L** = MaxScale **B**, **M** = Galera **A**.
 
@@ -817,7 +817,7 @@ cd /path/to/ansible_mariadb
 
 ## 10. SSH key (passwordless login)
 
-You do **not** create a TLS/SSL certificate for this. The lab uses an **SSH keypair** so you (and Ansible) can log into `node1`–`node4` **without typing the guest password** after the key is installed.
+You do **not** create a TLS/SSL certificate for this. The lab uses an **SSH keypair** so you (and Ansible) can log into `node1`-`node4` **without typing the guest password** after the key is installed.
 
 The password (`guest_password` in `group_vars/all.yml`) is still required **the first time**, because the public key is not on the clones yet. After `CREATE`, `SSHKEYS`, or any topology run, the public key is on every node.
 
@@ -843,8 +843,8 @@ You normally do nothing. The first time you run `./mariadb-lab.sh`, [`lib/contro
 
 | File | Role |
 |------|------|
-| `.ssh/id_ed25519_lab` | **Private** key — stays on your laptop / Proxmox control node |
-| `.ssh/id_ed25519_lab.pub` | **Public** key — this is what gets copied to each node |
+| `.ssh/id_ed25519_lab` | **Private** key - stays on your laptop / Proxmox control node |
+| `.ssh/id_ed25519_lab.pub` | **Public** key - this is what gets copied to each node |
 | `.ssh/config` | Written by `ssh_deploy_keys.yml` so `ssh node1` uses the lab key |
 
 Equivalent of what the script runs (empty passphrase, required for Ansible):
@@ -889,7 +889,7 @@ Replace `192.168.8.151` with **your** `node1` IP from `inventory/lab_nodes.yml`.
 
 ### How to validate that the key is on every node
 
-**Option A — let the playbook prove it (recommended)**
+**Option A - let the playbook prove it (recommended)**
 
 ```bash
 ./mariadb-lab.sh -c SSHKEYS -y
@@ -897,7 +897,7 @@ Replace `192.168.8.151` with **your** `node1` IP from `inventory/lab_nodes.yml`.
 
 That playbook SSHs to each host in `lab_nodes` with `BatchMode=yes` (no password prompt). Success prints `KEY_AUTH_OK` per node. If any host rejects the key, the playbook **fails**.
 
-**Option B — check by hand**
+**Option B - check by hand**
 
 ```bash
 # Must print KEY_AUTH_OK with NO password prompt
@@ -914,7 +914,7 @@ ssh -i .ssh/id_ed25519_lab -o BatchMode=yes -o IdentitiesOnly=yes \
 
 On the guest you should see your public key in `/root/.ssh/authorized_keys`.
 
-**Option C — smoke check**
+**Option C - smoke check**
 
 ```bash
 ./mariadb-lab.sh -c VERIFY -y
@@ -936,7 +936,7 @@ On the guest you should see your public key in `/root/.ssh/authorized_keys`.
 1. Read the log: `logs/ansible-menu-latest.log`.
 2. If CREATE fails on **guest-agent** or **SSH timeout**, the base VM is missing packages or the agent is not running. Fix the template using [section 3](#3-prepare-the-base-vm-required-for-create), then `REMOVE --destroy` and run `CREATE` again.
 3. Confirm the four files in [section 4](#4-what-you-must-change) match **your** Proxmox (IP, VMID, password).
-4. If install fails on `mariadb_es_repo_setup`, 401, or “token”, you did not set the customer key (or it is invalid). Put it in [`group_vars/all.yml`](group_vars/all.yml) as `mariadb_enterprise_token` — [section 5](#5-mariadb-enterprise-customer-key-required-for-installs).
+4. If install fails on `mariadb_es_repo_setup`, 401, or “token”, you did not set the customer key (or it is invalid). Put it in [`group_vars/all.yml`](group_vars/all.yml) as `mariadb_enterprise_token` - [section 5](#5-mariadb-enterprise-customer-key-required-for-installs).
 5. If SSH still asks for a password, the public key is not on that node. Run `./mariadb-lab.sh -c SSHKEYS -y` and follow [section 10](#10-ssh-key-passwordless-login).
 6. Destroy and retry:
 
